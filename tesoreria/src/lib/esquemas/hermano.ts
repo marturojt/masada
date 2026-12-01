@@ -18,11 +18,13 @@ import {
 const MOTIVOS_INGRESO = ['iniciacion', 'afiliacion', 'regularizacion'] as const;
 export const OPCIONES_MOTIVO_INGRESO = MOTIVOS_INGRESO;
 const MOTIVOS_BAJA = [
+  'falta_asistencia_pago',
   'plancha_de_quite',
   'irradiacion',
-  'defuncion',
-  'traslado',
   'suspension',
+  'expulsion',
+  'traslado',
+  'defuncion',
   'otro',
 ] as const;
 
@@ -34,11 +36,13 @@ export const NOMBRE_MOTIVO_INGRESO: Record<string, string> = {
 };
 
 export const NOMBRE_MOTIVO_BAJA: Record<string, string> = {
+  falta_asistencia_pago: 'Falta de asistencia y pago',
   plancha_de_quite: 'Plancha de quite',
   irradiacion: 'Irradiación',
   defuncion: 'Defunción',
   traslado: 'Traslado',
   suspension: 'Suspensión',
+  expulsion: 'Expulsión',
   otro: 'Otro',
 };
 
@@ -123,6 +127,17 @@ export const esquemaBaja = z.object({
   notas_baja: notas(1000),
 });
 
+/** Reintegro de un hermano de baja: regularización y decisión sobre el atrasado. */
+export const esquemaReintegro = z.object({
+  fecha_reintegro: fechaISO('La fecha del reintegro'),
+  monto_regularizacion: montoEnCentavos('El monto de la regularización'),
+  decision_atrasado: opcionDe(
+    ['cobrar', 'condonar'],
+    'Elige si el atrasado se sigue cobrando o se condona.',
+  ),
+  motivo_decision: texto('El motivo', 300),
+});
+
 /** Evento de grado: aumento de salario o exaltación. */
 export const esquemaEventoGrado = z.object({
   tipo_evento: opcionDe(
@@ -169,7 +184,7 @@ export const esquemaIngresoCandidato = z.object({
 /** Cuota de grado por cobrar. */
 export const esquemaCuotaGrado = z.object({
   tipo_evento: opcionDe(
-    ['iniciacion', 'afiliacion', 'aumento_salario', 'exaltacion'],
+    ['iniciacion', 'afiliacion', 'aumento_salario', 'exaltacion', 'regularizacion'],
     'Elige de qué es la cuota.',
   ),
   monto: montoEnCentavos('El monto'),

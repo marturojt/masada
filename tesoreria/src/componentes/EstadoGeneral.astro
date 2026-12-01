@@ -134,6 +134,17 @@ const totalEgresos =
               <td class="num">{formatoMXN(e.capitas.hermanos.reduce((s, h) => s + h.vencido_centavos, 0))}</td>
               <td class="num">{formatoMXN(e.capitas.hermanos.reduce((s, h) => s + h.por_vencer_centavos, 0))}</td>
             </tr>
+            {e.capitas.hermanos.some((h) => h.baja && h.vencido_centavos > 0) && (
+              <tr>
+                <td colspan="5">Del vencido, lo que deben los hermanos de baja</td>
+                <td class="num">
+                  {formatoMXN(
+                    e.capitas.hermanos.filter((h) => h.baja).reduce((s, h) => s + h.vencido_centavos, 0),
+                  )}
+                </td>
+                <td></td>
+              </tr>
+            )}
           </tfoot>
         </table>
         </div>

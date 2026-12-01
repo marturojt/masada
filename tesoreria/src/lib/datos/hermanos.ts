@@ -157,25 +157,50 @@ export async function actualizarHermano(
   );
 }
 
-/** Da de baja o reactiva. La baja conserva los adeudos anteriores. */
-export async function cambiarEstatus(
-  tx: Tx,
-  id: number,
-  baja: { fecha: string; motivo: string } | null,
-): Promise<void> {
-  if (baja) {
-    await tx.consulta(
-      `update hermano set estatus = 'baja', fecha_baja = $2, motivo_baja = $3 where id = $1`,
-      [id, baja.fecha, baja.motivo],
-    );
-  } else {
-    await tx.consulta(
-      `update hermano set estatus = 'activo', fecha_baja = null, motivo_baja = null
-        where id = $1`,
-      [id],
-    );
-  }
+/**
+ * Lo que debe de cápitas: lo vencido y, aparte, todo lo que tiene saldo. En un
+ * hermano de baja los dos coinciden, porque ya no tiene meses por vencer.
+ */
+export const adeudoCapitasDe = async (
+  hermanoId: number,
+): Promise<{ vencido_centavos: number; saldo_centavos: number; meses: number }> =>
+  (await unaFila<{ vencido_centavos: number; saldo_centavos: number; meses: number }>(
+    `select coalesce(sum(saldo_centavos) filter (where estado_pago like 'vencido%'), 0)::int
+              as vencido_centavos,
+            coalesce(sum(saldo_centavos), 0)::int as saldo_centavos,
+            count(*) filter (where saldo_centavos > 0)::int as meses
+       from v_adeudo_capita_mes
+      where hermano_id = $1 and saldo_centavos > 0`,
+    [hermanoId],
+  )) ?? { vencido_centavos: 0, saldo_centavos: 0, meses: 0 };
+
+/** La tarifa de la regularización: la propia o, si no hay, la de afiliación. */
+export const tarifaRegularizacion = async (): Promise<number | null> =>
+  (await unaFila<{ monto: number | null }>('select fn_tarifa_regularizacion() as monto'))?.monto ??
+  null;
+
+/** Las bajas y reintegros de un hermano, de la más antigua a la más nueva. */
+export interface BajaHistorial {
+  id: number;
+  fecha_baja: string;
+  motivo_baja: string;
+  notas: string | null;
+  fecha_reintegro: string | null;
+  decision_atrasado: 'cobrar' | 'condonar' | null;
+  motivo_decision: string | null;
+  regularizacion_centavos: number | null;
 }
+
+export const historialBajas = (hermanoId: number): Promise<BajaHistorial[]> =>
+  consulta<BajaHistorial>(
+    `select b.id, b.fecha_baja::text, b.motivo_baja, b.notas, b.fecha_reintegro::text,
+            b.decision_atrasado, b.motivo_decision, c.monto_centavos as regularizacion_centavos
+       from hermano_baja b
+       left join cuota_grado_cargo c on c.id = b.cuota_regularizacion_id
+      where b.hermano_id = $1
+      order by b.fecha_baja, b.id`,
+    [hermanoId],
+  );
 
 export interface EventoGrado {
   id: number;

@@ -6,13 +6,19 @@
  */
 import { consulta, unaFila, type Tx } from '../db';
 
-export type EventoCuota = 'iniciacion' | 'afiliacion' | 'aumento_salario' | 'exaltacion';
+export type EventoCuota =
+  | 'iniciacion'
+  | 'afiliacion'
+  | 'aumento_salario'
+  | 'exaltacion'
+  | 'regularizacion';
 
 export const NOMBRE_EVENTO_CUOTA: Record<EventoCuota, string> = {
   iniciacion: 'Iniciación',
   afiliacion: 'Afiliación',
   aumento_salario: 'Aumento de salario',
   exaltacion: 'Exaltación',
+  regularizacion: 'Regularización',
 };
 
 export interface CuotaGrado {

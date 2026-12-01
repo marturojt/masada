@@ -1,6 +1,6 @@
 ---
 /*
- * Ficha del hermano: datos, historial de grados, baja y reactivación.
+ * Ficha del hermano: datos, historial de grados, baja y reintegro.
  * Una sola página atiende varias acciones, distinguidas por el campo _accion.
  */
 import LayoutAdmin from '@layouts/LayoutAdmin.astro';
@@ -15,26 +15,34 @@ import Selector from '@componentes/Selector.astro';
 import {
   agregarEventoGrado,
   darDeBaja,
-  reactivarHermano,
+  reintegrarHermano,
 } from '@lib/casos/hermanos';
 import { actualizarRegistroExterno } from '@lib/casos/gt';
 import { NOMBRE_ESTATUS_EXTERNO, registrosExternosDe } from '@lib/datos/gt';
 import { esquemaRegistroExterno } from '@lib/esquemas/gt';
 import { ejercicioVigente } from '@lib/datos/ejercicios';
-import { estatusDe, historialGrados, obtenerHermano } from '@lib/datos/hermanos';
+import {
+  adeudoCapitasDe,
+  estatusDe,
+  historialBajas,
+  historialGrados,
+  obtenerHermano,
+  tarifaRegularizacion,
+} from '@lib/datos/hermanos';
+import { formatoMXN } from '@lib/dinero';
 import { emitirNonce } from '@lib/csrf';
 import { ErrorDeNegocio } from '@lib/errores';
-import { esquemaVacio } from '@lib/esquemas/comunes';
 import {
   NOMBRE_EVENTO_GRADO,
   NOMBRE_MOTIVO_BAJA,
   NOMBRE_MOTIVO_INGRESO,
   esquemaBaja,
   esquemaEventoGrado,
+  esquemaReintegro,
 } from '@lib/esquemas/hermano';
 import { avisoDe, leerFormulario, validar } from '@lib/formulario';
 import { formatoFechaCorta, hoyISO } from '@lib/fechas';
-import { requerirSesion } from '@lib/sesion';
+import { esVM, requerirSesion } from '@lib/sesion';
 import { NOMBRE_GRADO, type Opcion } from '@lib/tipos';
 
 const sesion = requerirSesion(Astro);
@@ -51,9 +59,11 @@ if (estatusPersona === 'candidato' || estatusPersona === 'desistio') {
 const ejercicio = await ejercicioVigente();
 
 let errores: Record<string, string> = {};
+let valores: Record<string, string> = {};
 let estado = 200;
 let seccion:
   | 'baja'
+  | 'reintegro'
   | 'grado'
   | 'cuota'
   | 'registro_gran_secretaria'
@@ -94,18 +104,20 @@ if (Astro.request.method === 'POST') {
           await darDeBaja({ ...contexto, nonce: r.nonce }, id, r.datos);
           return Astro.redirect(`/hermanos/${id}?ok=hermano`, 303);
         }
-      } else if (entrada.accion === 'reactivar') {
+      } else if (entrada.accion === 'reintegro') {
+        seccion = 'reintegro';
         const r = await validar(entrada, {
-          esquema: esquemaVacio,
-          proposito: 'hermano_reactivar',
+          esquema: esquemaReintegro,
+          proposito: 'hermano_reintegro',
           sesion,
         });
         if (!r.ok) {
           errores = r.errores;
+          valores = r.valores;
           estado = r.estado;
         } else {
-          await reactivarHermano({ ...contexto, nonce: r.nonce }, id);
-          return Astro.redirect(`/hermanos/${id}?ok=hermano`, 303);
+          await reintegrarHermano({ ...contexto, nonce: r.nonce }, id, r.datos);
+          return Astro.redirect(`/hermanos/${id}?ok=reintegro`, 303);
         }
       } else if (entrada.accion === 'grado') {
         seccion = 'grado';
@@ -165,7 +177,16 @@ const sinModalidad =
 const enlaceModalidad = { href: `/capitas/asignar?hermano=${id}`, texto: 'Asignar modalidad de cápita' };
 
 const nonceBaja = await emitirNonce(sesion.idHash, 'hermano_baja');
-const nonceReactivar = await emitirNonce(sesion.idHash, 'hermano_reactivar');
+const puedeReintegrar = esVM(sesion);
+const nonceReintegro =
+  hermano.estatus === 'baja' && puedeReintegrar
+    ? await emitirNonce(sesion.idHash, 'hermano_reintegro')
+    : '';
+const [adeudo, bajas, tarifaReg] = await Promise.all([
+  adeudoCapitasDe(id),
+  historialBajas(id),
+  tarifaRegularizacion(),
+]);
 const nonceGrado = await emitirNonce(sesion.idHash, 'hermano_grado');
 const nonceRegistroGS = await emitirNonce(sesion.idHash, 'registro_gran_secretaria');
 const nonceRegistroGT = await emitirNonce(sesion.idHash, 'registro_gran_tesoreria');
@@ -484,17 +505,23 @@ Astro.response.status = estado;
       </details>
     </section>
 
-    <section class="tarjeta">
-      <h2>{hermano.estatus === 'activo' ? 'Baja del padrón' : 'Reactivación'}</h2>
+    <section class="tarjeta" id="baja">
+      <h2>{hermano.estatus === 'activo' ? 'Baja del padrón' : 'Reintegro'}</h2>
       {
         hermano.estatus === 'activo' ? (
           <details open={seccion === 'baja'}>
             <summary>Dar de baja a este hermano</summary>
             <div class="arriba-m">
               <p class="apagado letra-chica">
-                La baja conserva los adeudos anteriores y libera su cargo del cuadro. Los
-                meses posteriores a la baja dejan de cobrarse.
+                La baja no perdona la deuda: la cápita se cobra hasta el mes de la baja,
+                inclusive, y lo que deba hasta entonces se le sigue debiendo. Los meses
+                posteriores dejan de cobrarse. También libera su cargo del cuadro.
               </p>
+              {adeudo.vencido_centavos > 0 && (
+                <p class="letra-chica">
+                  Hoy tiene {formatoMXN(adeudo.vencido_centavos)} vencidos de cápita.
+                </p>
+              )}
               {seccion === 'baja' && <ResumenErrores errores={errores} />}
               <Formulario csrf={sesion.csrfToken} nonce={nonceBaja} accionInterna="baja">
                 <Campo
@@ -504,6 +531,7 @@ Astro.response.status = estado;
                   valor={hoyISO()}
                   error={errores.fecha_baja}
                   requerido
+                  ayuda="La del acta en que la logia acordó la baja."
                 />
                 <Selector
                   nombre="motivo_baja"
@@ -526,17 +554,94 @@ Astro.response.status = estado;
             </div>
           </details>
         ) : (
-          <Formulario csrf={sesion.csrfToken} nonce={nonceReactivar} accionInterna="reactivar">
+          <>
             <p class="apagado letra-chica">
-              Reactivar lo devuelve al padrón activo. Su cápita del ejercicio se revisa
-              aparte, en el módulo de cápitas.
+              El hermano vuelve por regularización: se le genera la cuota de regularización
+              por cobrar y la logia decide si el atrasado se le sigue cobrando o se condona.
+              Después se le asigna la modalidad de cápita en el módulo de cápitas; los meses
+              en que estuvo de baja no se le cobran.
             </p>
-            <div class="formulario__acciones">
-              <button class="btn btn--primary" type="submit">Reactivar</button>
-            </div>
-          </Formulario>
+            <p class="letra-chica">
+              {adeudo.saldo_centavos > 0
+                ? `Debe ${formatoMXN(adeudo.saldo_centavos)} de cápita de antes de su baja.`
+                : 'No debe cápita de antes de su baja.'}
+            </p>
+            {puedeReintegrar ? (
+              <details open={seccion === 'reintegro'}>
+                <summary>Reintegrar a este hermano</summary>
+                <div class="arriba-m">
+                  {seccion === 'reintegro' && <ResumenErrores errores={errores} />}
+                  <Formulario csrf={sesion.csrfToken} nonce={nonceReintegro} accionInterna="reintegro">
+                    <Campo
+                      nombre="fecha_reintegro"
+                      etiqueta="Fecha del reintegro"
+                      tipo="date"
+                      valor={valores.fecha_reintegro ?? hoyISO()}
+                      error={errores.fecha_reintegro}
+                      requerido
+                    />
+                    <Campo
+                      nombre="monto_regularizacion"
+                      etiqueta="Cuota de regularización"
+                      valor={valores.monto_regularizacion ?? (tarifaReg ? (tarifaReg / 100).toFixed(2) : undefined)}
+                      error={errores.monto_regularizacion}
+                      modoTeclado="decimal"
+                      monto
+                      requerido
+                      ayuda="Cuesta lo mismo que una afiliación. Queda por cobrar en sus cuotas."
+                    />
+                    <Selector
+                      nombre="decision_atrasado"
+                      etiqueta="¿Qué pasa con el atrasado?"
+                      opciones={[
+                        { valor: 'cobrar', texto: 'Se le sigue cobrando' },
+                        { valor: 'condonar', texto: 'Se condona' },
+                      ]}
+                      valor={valores.decision_atrasado}
+                      error={errores.decision_atrasado}
+                      requerido
+                    />
+                    <Campo
+                      nombre="motivo_decision"
+                      etiqueta="Motivo"
+                      valor={valores.motivo_decision}
+                      error={errores.motivo_decision}
+                      requerido
+                      marcador="Acuerdo de la tenida del…"
+                    />
+                    <div class="formulario__acciones">
+                      <button class="btn btn--primary" type="submit">Reintegrar</button>
+                    </div>
+                  </Formulario>
+                </div>
+              </details>
+            ) : (
+              <p class="apagado letra-chica">El reintegro lo registra el V∴M∴.</p>
+            )}
+          </>
         )
       }
+
+      {bajas.length > 0 && (
+        <>
+          <h3 class="arriba-m">Historial de bajas</h3>
+          <ul class="letra-chica">
+            {bajas.map((b) => {
+              const motivo = (NOMBRE_MOTIVO_BAJA[b.motivo_baja] ?? b.motivo_baja).toLowerCase();
+              const baja = `Baja el ${formatoFechaCorta(b.fecha_baja)} por ${motivo}${b.notas ? ` (${b.notas})` : ''}.`;
+              const reintegro = b.fecha_reintegro
+                ? ` Reintegro el ${formatoFechaCorta(b.fecha_reintegro)}` +
+                  (b.regularizacion_centavos != null
+                    ? `, con regularización de ${formatoMXN(b.regularizacion_centavos)}`
+                    : '') +
+                  `; el atrasado ${b.decision_atrasado === 'condonar' ? 'se condonó' : 'se sigue cobrando'}` +
+                  (b.motivo_decision ? ` (${b.motivo_decision}).` : '.')
+                : ' Sigue de baja.';
+              return <li>{baja}{reintegro}</li>;
+            })}
+          </ul>
+        </>
+      )}
     </section>
   </div>
 </LayoutAdmin>

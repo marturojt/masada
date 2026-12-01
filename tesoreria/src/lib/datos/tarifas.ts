@@ -5,13 +5,19 @@
  */
 import { consulta, type Tx } from '../db';
 
-export type TipoEventoTarifa = 'iniciacion' | 'aumento_salario' | 'exaltacion' | 'afiliacion';
+export type TipoEventoTarifa =
+  | 'iniciacion'
+  | 'aumento_salario'
+  | 'exaltacion'
+  | 'afiliacion'
+  | 'regularizacion';
 
 export const NOMBRE_TARIFA: Record<TipoEventoTarifa, string> = {
   iniciacion: 'Iniciación',
   aumento_salario: 'Aumento de salario',
   exaltacion: 'Exaltación',
   afiliacion: 'Afiliación',
+  regularizacion: 'Regularización',
 };
 
 export const TIPOS_TARIFA: TipoEventoTarifa[] = [
@@ -19,6 +25,7 @@ export const TIPOS_TARIFA: TipoEventoTarifa[] = [
   'aumento_salario',
   'exaltacion',
   'afiliacion',
+  'regularizacion',
 ];
 
 export interface TarifaVigente {

@@ -33,7 +33,7 @@ const sesion = requerirSesion(Astro);
 
 const esquemaTarifa = z.object({
   tipo_evento: opcionDe(
-    ['iniciacion', 'aumento_salario', 'exaltacion', 'afiliacion'],
+    ['iniciacion', 'aumento_salario', 'exaltacion', 'afiliacion', 'regularizacion'],
     'Elige el tipo de evento.',
   ),
   monto: montoEnCentavos('El monto'),

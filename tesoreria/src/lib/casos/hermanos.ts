@@ -10,7 +10,6 @@ import { consumirNonce } from '../csrf';
 import { enTransaccion } from '../db';
 import {
   actualizarHermano,
-  cambiarEstatus,
   insertarCandidato,
   insertarHermano,
   registrarEventoGrado,
@@ -22,9 +21,17 @@ import { formatoMXN } from '../dinero';
 import { hoyISO } from '../fechas';
 import { asignarCargo } from '../datos/cargos';
 import { ErrorDeNegocio } from '../errores';
-import type { Sesion } from '../sesion';
+import { esVM, type Sesion } from '../sesion';
 import type { Grado } from '../tipos';
 import type { DatosHermanoCompletos } from '../esquemas/hermano';
+
+/* Los raise de plpgsql (P0001) ya traen el mensaje para el tesorero. */
+function comoErrorDeNegocio(error: unknown, campo?: string): never {
+  if ((error as { code?: string }).code === 'P0001') {
+    throw new ErrorDeNegocio((error as Error).message, campo);
+  }
+  throw error;
+}
 
 interface Contexto {
   sesion: Sesion;
@@ -147,6 +154,11 @@ export async function editarHermano(
   }, usuarioId);
 }
 
+/**
+ * Baja del padrón. La regla vive en fn_dar_de_baja: lo vencido hasta el mes de
+ * la baja se sigue debiendo, los meses posteriores se cancelan y la baja queda
+ * en el historial. Aquí se libera además su cargo del cuadro.
+ */
 export async function darDeBaja(
   ctx: Contexto,
   id: number,
@@ -157,22 +169,16 @@ export async function darDeBaja(
   await enTransaccion(async (tx) => {
     await consumirNonce(tx, ctx.nonce, ctx.sesion.idHash, 'hermano_baja');
 
-    const actual = await tx.unaFila<{ fecha_ingreso: string; estatus: string }>(
-      'select fecha_ingreso, estatus from hermano where id = $1 for update',
-      [id],
-    );
-    if (!actual) throw new ErrorDeNegocio('El hermano ya no está en el padrón.');
-    if (actual.estatus === 'baja') {
-      throw new ErrorDeNegocio('Ese hermano ya está dado de baja.');
+    try {
+      await tx.consulta('select fn_dar_de_baja($1, $2, $3, $4)', [
+        id,
+        datos.fecha_baja,
+        datos.motivo_baja,
+        datos.notas_baja ?? null,
+      ]);
+    } catch (error) {
+      comoErrorDeNegocio(error, 'fecha_baja');
     }
-    if (datos.fecha_baja < actual.fecha_ingreso) {
-      throw new ErrorDeNegocio(
-        'La fecha de baja no puede ser anterior a la de ingreso.',
-        'fecha_baja',
-      );
-    }
-
-    await cambiarEstatus(tx, id, { fecha: datos.fecha_baja, motivo: datos.motivo_baja });
 
     /* El cargo del año se libera: un hermano de baja no ocupa cargo. */
     await asignarCargo(tx, ctx.anio, id, null, usuarioId);
@@ -192,18 +198,57 @@ export async function darDeBaja(
   }, usuarioId);
 }
 
-export async function reactivarHermano(ctx: Contexto, id: number): Promise<void> {
+/**
+ * Reintegro por regularización. Lo autoriza el V∴M∴ porque decide sobre el
+ * atrasado: seguir cobrándolo o condonarlo. La regla vive en fn_reintegrar.
+ */
+export async function reintegrarHermano(
+  ctx: Contexto,
+  id: number,
+  datos: {
+    fecha_reintegro: string;
+    monto_regularizacion: number;
+    decision_atrasado: 'cobrar' | 'condonar';
+    motivo_decision: string;
+  },
+): Promise<void> {
   const usuarioId = ctx.sesion.usuario.id;
 
+  if (!esVM(ctx.sesion)) {
+    throw new ErrorDeNegocio('El reintegro lo autoriza el Venerable Maestro.');
+  }
+  if (datos.fecha_reintegro > hoyISO()) {
+    throw new ErrorDeNegocio('La fecha del reintegro no puede ser futura.', 'fecha_reintegro');
+  }
+
   await enTransaccion(async (tx) => {
-    await consumirNonce(tx, ctx.nonce, ctx.sesion.idHash, 'hermano_reactivar');
-    await cambiarEstatus(tx, id, null);
+    await consumirNonce(tx, ctx.nonce, ctx.sesion.idHash, 'hermano_reintegro');
+
+    try {
+      await tx.consulta('select fn_reintegrar($1, $2, $3, $4, $5, $6)', [
+        id,
+        datos.fecha_reintegro,
+        datos.monto_regularizacion,
+        datos.decision_atrasado,
+        datos.motivo_decision,
+        usuarioId,
+      ]);
+    } catch (error) {
+      comoErrorDeNegocio(error, 'fecha_reintegro');
+    }
+
     await registrarEn(tx, {
       usuarioId,
       idPeticion: ctx.idPeticion,
-      accion: 'hermano_reactivacion',
+      accion: 'hermano_reintegro',
       entidad: 'hermano',
       entidadId: id,
+      detalle: {
+        fecha: datos.fecha_reintegro,
+        regularizacion: formatoMXN(datos.monto_regularizacion),
+        atrasado: datos.decision_atrasado === 'condonar' ? 'condonado' : 'se sigue cobrando',
+        motivo: datos.motivo_decision,
+      },
     });
   }, usuarioId);
 }

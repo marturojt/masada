@@ -229,6 +229,8 @@ const AVISOS: Record<string, string> = {
   falta_firma_tesorero: 'Firma registrada. Falta la firma del tesorero para autorizarlo.',
   comprobacion_cerrada: 'Comprobación cerrada.',
   hermano: 'Cambios guardados.',
+  reintegro:
+    'Hermano reintegrado. Su cuota de regularización quedó por cobrar; asígnale la modalidad de cápita.',
   modalidad: 'Modalidad de cápita asignada.',
   ingreso: 'Ingreso registrado.',
   egreso: 'Egreso registrado. Ahora necesita la firma del tesorero y la del V∴M∴ antes de entregar el dinero.',
