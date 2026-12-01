@@ -99,6 +99,14 @@ export const esquemaAportacionMonetaria = z.object({
   destino: textoOpcional('El destino', 200),
 });
 
+/* Un donativo que el donante destinó a las cápitas de un hermano. */
+export const esquemaAplicarDonativo = z.object({
+  aportacion_id: idPositivo('La aportación'),
+  hermano_id: idPositivo('El hermano'),
+  monto: montoEnCentavos('El monto'),
+  motivo: texto('El motivo', 300),
+});
+
 export const esquemaAportacionEspecie = z.object({
   fecha: fechaISO('La fecha'),
   hermano_id: idOpcional('El hermano'),

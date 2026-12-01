@@ -45,7 +45,25 @@ export interface MovimientoDetalle {
   motivo_ajuste: string | null;
   /** Si fue corregido: la suma de sus ajustes. */
   ajustado_centavos: number;
+  /** Clave del concepto, para reconocer las reclasificaciones. */
+  clave: string;
+  /** Si es una reclasificación: el donativo de origen, cuando lo hay, y su motivo. */
+  reclasifica_a: number | null;
+  motivo_reclasificacion: string | null;
+  /** Nombre del concepto que la reclasificación baja (Donativo o Cápita). */
+  reclasifica_concepto: string | null;
+  /** Si es un donativo: lo que se aplicó a cápitas de hermanos y a quién. */
+  reclasificado_centavos: number;
+  reclasificado_a: string | null;
 }
+
+/** Egresos que no sacan dinero: pasan un ingreso de un concepto a otro en la misma bolsa. */
+const CLAVES_RECLASIFICACION = new Set(['donativo_a_capita', 'capita_a_donativo']);
+export const esReclasificacion = (m: MovimientoDetalle): boolean => CLAVES_RECLASIFICACION.has(m.clave);
+
+/** Lo que de verdad quedó de un movimiento: menos correcciones y aplicaciones. */
+export const netoDe = (m: MovimientoDetalle): number =>
+  m.monto_centavos - m.ajustado_centavos - m.reclasificado_centavos;
 
 export interface TotalConcepto {
   concepto_nombre: string;
@@ -84,6 +102,12 @@ export interface Correccion {
   origen: MovimientoDetalle | null;
 }
 
+/** Una reclasificación: donativo aplicado a cápitas, o sobrante de cápita a donativo. */
+export interface Reclasificacion extends Correccion {
+  /** De qué concepto se resta. */
+  concepto: string;
+}
+
 export interface MesDetalle extends CorteCalculado {
   /** Ingresos y egresos capturados en el mes, sin las correcciones. */
   ingresos_centavos: number;
@@ -104,6 +128,8 @@ export interface EstadoDetallado {
     apertura: number;
     ingresosCapturados: number;
     ingresosCorregidos: number;
+    /** Donativos aplicados a cápitas y sobrantes de cápita pasados a donativo. */
+    ingresosReclasificados: number;
     ingresos: number;
     egresosCapturados: number;
     egresosCorregidos: number;
@@ -121,6 +147,7 @@ export interface EstadoDetallado {
   ingresos: MovimientoDetalle[];
   egresos: MovimientoDetalle[];
   correcciones: Correccion[];
+  reclasificaciones: Reclasificacion[];
   ciclo: EgresoFila[];
   traspasos: TraspasoFila[];
 }
@@ -152,7 +179,21 @@ const libroDelEjercicio = (anio: number): Promise<MovimientoDetalle[]> =>
             coalesce((select sum(a2.monto_centavos)::int
                         from movimiento_ajuste x
                         join movimiento a2 on a2.id = x.movimiento_ajuste_id
-                       where x.movimiento_origen_id = m.id), 0) as ajustado_centavos
+                       where x.movimiento_origen_id = m.id), 0) as ajustado_centavos,
+            c.clave,
+            da.movimiento_donativo_id as reclasifica_a, da.motivo as motivo_reclasificacion,
+            (select cr.nombre from concepto cr
+              where cr.clave = case c.clave when 'donativo_a_capita' then 'donativo'
+                                            when 'capita_a_donativo' then 'capita' end)
+              as reclasifica_concepto,
+            coalesce((select sum(s.monto_centavos)::int
+                        from donativo_aplicacion y
+                        join movimiento s on s.id = y.movimiento_salida_id
+                       where y.movimiento_donativo_id = m.id), 0) as reclasificado_centavos,
+            (select string_agg(h2.nombre_completo, ', ' order by y.id)
+               from donativo_aplicacion y
+               join hermano h2 on h2.id = y.hermano_id
+              where y.movimiento_donativo_id = m.id) as reclasificado_a
        from movimiento m
        join concepto c on c.id = m.concepto_id
        left join hermano h on h.id = m.hermano_id
@@ -160,6 +201,7 @@ const libroDelEjercicio = (anio: number): Promise<MovimientoDetalle[]> =>
        left join egreso e on e.id = m.egreso_id
        left join usuario u on u.id = m.creado_por
        left join movimiento_ajuste aj on aj.movimiento_ajuste_id = m.id
+       left join donativo_aplicacion da on da.movimiento_salida_id = m.id
       where m.ejercicio_anio = $1
       order by m.fecha, m.id`,
     [anio],
@@ -173,7 +215,10 @@ const suma = <T>(lista: T[], f: (x: T) => number): number => lista.reduce((s, x)
  * movimiento que corrige, en la bolsa por la que se registró. Si corrige algo
  * de otro ejercicio, queda en una fila propia.
  */
-function porConceptoNeto(movs: MovimientoDetalle[], correcciones: Correccion[]): TotalConcepto[] {
+function porConceptoNeto(
+  movs: MovimientoDetalle[],
+  correcciones: (Correccion & { concepto?: string })[],
+): TotalConcepto[] {
   const mapa = new Map<string, TotalConcepto>();
   const fila = (nombre: string): TotalConcepto => {
     let f = mapa.get(nombre);
@@ -190,7 +235,9 @@ function porConceptoNeto(movs: MovimientoDetalle[], correcciones: Correccion[]):
     f[m.bolsa === 'banco' ? 'banco_centavos' : 'efectivo_centavos'] += m.monto_centavos;
   }
   for (const c of correcciones) {
-    const f = fila(c.origen ? c.origen.concepto_nombre : `Corrección de un movimiento de otro ejercicio`);
+    const f = fila(
+      c.origen ? c.origen.concepto_nombre : (c.concepto ?? 'Corrección de un movimiento de otro ejercicio'),
+    );
     f.corregido_centavos += c.ajuste.monto_centavos;
     f[c.ajuste.bolsa === 'banco' ? 'banco_centavos' : 'efectivo_centavos'] -= c.ajuste.monto_centavos;
   }
@@ -224,18 +271,31 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
   const corrigenIngresos = correcciones.filter((c) => c.ajuste.tipo === 'egreso');
   const corrigenEgresos = correcciones.filter((c) => c.ajuste.tipo === 'ingreso');
 
-  const ingresos = libro.filter((m) => m.tipo === 'ingreso' && !m.ajusta_a);
-  const egresos = libro.filter((m) => m.tipo === 'egreso' && !m.ajusta_a);
+  /*
+   * Las reclasificaciones son egresos que no sacan dinero: un donativo que el
+   * donante aplicó a las cápitas de un hermano, o un sobrante de cápita que el
+   * hermano dejó como donativo. Se restan del concepto de donde salen, igual que
+   * una corrección; el ingreso del concepto al que llegan ya está en el libro.
+   */
+  const reclasificaciones: Reclasificacion[] = libro.filter(esReclasificacion).map((m) => ({
+    ajuste: m,
+    origen: m.reclasifica_a ? (porId.get(m.reclasifica_a) ?? null) : null,
+    concepto: m.reclasifica_concepto ?? m.concepto_nombre,
+  }));
 
-  /* Lo corregido dentro de este ejercicio, por movimiento original. */
+  const ingresos = libro.filter((m) => m.tipo === 'ingreso' && !m.ajusta_a);
+  const egresos = libro.filter((m) => m.tipo === 'egreso' && !m.ajusta_a && !esReclasificacion(m));
+
+  /* Lo corregido o aplicado dentro de este ejercicio, por movimiento original. */
   const corregidoDe = new Map<number, number>();
-  for (const c of correcciones) {
+  for (const c of [...correcciones, ...reclasificaciones]) {
     if (c.origen) corregidoDe.set(c.origen.id, (corregidoDe.get(c.origen.id) ?? 0) + c.ajuste.monto_centavos);
   }
   const neto = (m: MovimientoDetalle) => m.monto_centavos - (corregidoDe.get(m.id) ?? 0);
 
   const ingresosCapturados = suma(ingresos, (m) => m.monto_centavos);
   const ingresosCorregidos = suma(corrigenIngresos, (c) => c.ajuste.monto_centavos);
+  const ingresosReclasificados = suma(reclasificaciones, (c) => c.ajuste.monto_centavos);
   const egresosCapturados = suma(egresos, (m) => m.monto_centavos);
   const egresosCorregidos = suma(corrigenEgresos, (c) => c.ajuste.monto_centavos);
 
@@ -247,7 +307,10 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
       ...c,
       ingresos_centavos: enMes(ingresos),
       egresos_centavos: enMes(egresos),
-      correcciones_centavos: suma(ajustes.filter(delMes), (a) => (a.tipo === 'ingreso' ? a.monto_centavos : -a.monto_centavos)),
+      correcciones_centavos: suma(
+        [...ajustes, ...reclasificaciones.map((r) => r.ajuste)].filter(delMes),
+        (a) => (a.tipo === 'ingreso' ? a.monto_centavos : -a.monto_centavos),
+      ),
     };
   });
 
@@ -286,7 +349,8 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
       apertura: caja.apertura,
       ingresosCapturados,
       ingresosCorregidos,
-      ingresos: ingresosCapturados - ingresosCorregidos,
+      ingresosReclasificados,
+      ingresos: ingresosCapturados - ingresosCorregidos - ingresosReclasificados,
       egresosCapturados,
       egresosCorregidos,
       egresos: egresosCapturados - egresosCorregidos,
@@ -297,7 +361,7 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
     },
     meses,
     porConcepto: {
-      ingresos: porConceptoNeto(ingresos, corrigenIngresos),
+      ingresos: porConceptoNeto(ingresos, [...corrigenIngresos, ...reclasificaciones]),
       egresos: porConceptoNeto(egresos, corrigenEgresos),
     },
     porHermano: [...hermanos.values()].sort((a, b) => b.total_centavos - a.total_centavos || a.nombre.localeCompare(b.nombre)),
@@ -307,6 +371,7 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
     ingresos,
     egresos,
     correcciones,
+    reclasificaciones,
     /* El ciclo de cada egreso, del más viejo al más nuevo. */
     ciclo: [...ciclo].reverse(),
     traspasos: [...traspasos].reverse(),
@@ -314,10 +379,21 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
 }
 
 /** Cómo se lee el movimiento en una línea: ajuste, corregido o normal. */
-export const notaDeMovimiento = (m: MovimientoDetalle): string | null =>
-  m.ajustado_centavos !== 0
-    ? `Captura corregida: se restaron ${formatoMXN(m.ajustado_centavos)}, lo real fue ${formatoMXN(m.monto_centavos - m.ajustado_centavos)}`
-    : null;
+export const notaDeMovimiento = (m: MovimientoDetalle): string | null => {
+  const notas: string[] = [];
+  if (m.ajustado_centavos !== 0) {
+    notas.push(
+      `Captura corregida: se restaron ${formatoMXN(m.ajustado_centavos)}, lo real fue ` +
+        formatoMXN(m.monto_centavos - m.ajustado_centavos),
+    );
+  }
+  if (m.reclasificado_centavos !== 0) {
+    notas.push(
+      `${formatoMXN(m.reclasificado_centavos)} aplicados a las cápitas de ${m.reclasificado_a ?? 'un hermano'}`,
+    );
+  }
+  return notas.length > 0 ? notas.join('. ') : null;
+};
 
 const pesos = (centavos: number | null): string =>
   centavos == null ? '' : (centavos / 100).toFixed(2);
@@ -353,6 +429,7 @@ export function filasCSVDetallado(d: EstadoDetallado): {
   res('Saldo de apertura', null, r.apertura);
   res('Ingresos capturados', cuenta(r.movIngresos, 'movimiento', 'movimientos'), r.ingresosCapturados);
   if (r.ingresosCorregidos > 0) res('Correcciones de captura en ingresos', null, -r.ingresosCorregidos);
+  if (r.ingresosReclasificados > 0) res('Reclasificaciones entre conceptos', null, -r.ingresosReclasificados);
   res('Ingresos reales', null, r.ingresos);
   res('Egresos capturados', cuenta(r.movEgresos, 'movimiento', 'movimientos'), r.egresosCapturados);
   if (r.egresosCorregidos > 0) res('Correcciones de captura en egresos', null, -r.egresosCorregidos);
@@ -364,7 +441,7 @@ export function filasCSVDetallado(d: EstadoDetallado): {
     filas.push(['Mes', 'Ingresos', null, mes, pesos(m.ingresos_centavos), null, null, null, null, null]);
     filas.push(['Mes', 'Egresos', null, mes, pesos(m.egresos_centavos), null, null, null, null, null]);
     if (m.correcciones_centavos !== 0) {
-      filas.push(['Mes', 'Correcciones de captura', null, mes, pesos(m.correcciones_centavos), null, null, null, null, null]);
+      filas.push(['Mes', 'Correcciones y reclasificaciones', null, mes, pesos(m.correcciones_centavos), null, null, null, null, null]);
     }
     filas.push(['Mes', 'Saldo final', null, mes, pesos(m.saldo_final_centavos), null, null, null, null, null]);
   }
@@ -396,6 +473,24 @@ export function filasCSVDetallado(d: EstadoDetallado): {
       o ? `Corrige ${o.tipo === 'ingreso' ? 'el ingreso' : 'el egreso'} ${o.folio ?? ''} de ${o.concepto_nombre}`.replace('  ', ' ') : 'Corrige un movimiento de otro ejercicio',
       o ? (o.hermano_nombre ?? o.beneficiario) : null,
       c.ajuste.motivo_ajuste,
+      pesos(-c.ajuste.monto_centavos),
+      c.ajuste.fecha,
+      null,
+      NOMBRE_BOLSA[c.ajuste.bolsa],
+      null,
+      c.ajuste.capturado_por,
+    ]);
+  }
+
+  for (const c of d.reclasificaciones) {
+    const o = c.origen;
+    filas.push([
+      'Reclasificación',
+      `${c.ajuste.concepto_nombre}, se resta de ${c.concepto}`,
+      c.ajuste.hermano_nombre,
+      [c.ajuste.descripcion, c.ajuste.motivo_reclasificacion, o?.folio ? `Origen ${o.folio}` : null]
+        .filter(Boolean)
+        .join('. '),
       pesos(-c.ajuste.monto_centavos),
       c.ajuste.fecha,
       null,

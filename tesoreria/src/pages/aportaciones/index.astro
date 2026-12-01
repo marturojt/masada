@@ -11,6 +11,8 @@ import Formulario from '@componentes/Formulario.astro';
 import ResumenErrores from '@componentes/ResumenErrores.astro';
 import Selector from '@componentes/Selector.astro';
 import {
+  aplicarDonativoACapitas,
+  disponibleDeDonativo,
   listarAportaciones,
   registrarAportacionEspecie,
   registrarAportacionMonetaria,
@@ -20,10 +22,14 @@ import { anioDeUrl, ejercicioVigente, listarEjercicios } from '@lib/datos/ejerci
 import { hermanosActivos } from '@lib/datos/hermanos';
 import { formatoMXN } from '@lib/dinero';
 import { ErrorDeNegocio } from '@lib/errores';
-import { esquemaAportacionEspecie, esquemaAportacionMonetaria } from '@lib/esquemas/gt';
+import {
+  esquemaAplicarDonativo,
+  esquemaAportacionEspecie,
+  esquemaAportacionMonetaria,
+} from '@lib/esquemas/gt';
 import { formatoFechaCorta, hoyISO } from '@lib/fechas';
 import { avisoDe, leerFormulario, validar } from '@lib/formulario';
-import { requerirSesion } from '@lib/sesion';
+import { esVM, requerirSesion } from '@lib/sesion';
 import { NOMBRE_BOLSA, NOMBRE_GRADO_PLURAL, type Opcion } from '@lib/tipos';
 
 const sesion = requerirSesion(Astro);
@@ -46,6 +52,8 @@ const ETIQUETAS: Record<string, string> = {
   valor_estimado: 'Valor estimado',
   comprobante: 'Comprobante',
   evidencia: 'Evidencia',
+  aportacion_id: 'Donativo',
+  motivo: 'Motivo',
 };
 
 let errores: Record<string, string> = {};
@@ -99,6 +107,20 @@ if (Astro.request.method === 'POST') {
           );
           return Astro.redirect(`/aportaciones/${creado.id}/constancia`, 303);
         }
+      } else if (entrada.accion === 'aplicar') {
+        const r = await validar(entrada, {
+          esquema: esquemaAplicarDonativo,
+          proposito: 'donativo_aplicar',
+          sesion,
+        });
+        if (!r.ok) {
+          errores = r.errores;
+          valores = { ...valores, ...r.valores };
+          estado = r.estado;
+        } else {
+          await aplicarDonativoACapitas({ ...ctxBase, nonce: r.nonce }, r.datos);
+          return Astro.redirect('/aportaciones?ok=donativo_aplicado', 303);
+        }
       } else {
         errores = { _general: 'Acción no reconocida.' };
         estado = 400;
@@ -114,6 +136,16 @@ if (Astro.request.method === 'POST') {
 const [aportaciones, hermanos] = await Promise.all([listarAportaciones(anio), hermanosActivos()]);
 const nonceMonetaria = await emitirNonce(sesion.idHash, 'aportacion_monetaria');
 const nonceEspecie = await emitirNonce(sesion.idHash, 'aportacion_especie');
+
+/* Donativos con algo por aplicar a cápitas. Lo decide el V∴M∴. */
+const puedeAplicar = esVM(sesion);
+const porAplicar = aportaciones.filter((a) => disponibleDeDonativo(a) > 0);
+const nonceAplicar =
+  puedeAplicar && porAplicar.length > 0 ? await emitirNonce(sesion.idHash, 'donativo_aplicar') : '';
+const opcionesDonativo: Opcion[] = porAplicar.map((a) => ({
+  valor: String(a.id),
+  texto: `${a.aportante_nombre}, ${formatoFechaCorta(a.fecha)}: quedan ${formatoMXN(disponibleDeDonativo(a))}`,
+}));
 
 const opcionesHermano: Opcion[] = hermanos.map((h) => ({
   valor: String(h.id),
@@ -185,7 +217,17 @@ Astro.response.status = estado;
                     </td>
                     <td class="num">
                       {a.tipo === 'monetaria' ? (
-                        ''
+                        <>
+                          {a.monto_centavos != null && formatoMXN(a.monto_centavos)}
+                          {a.aplicado_centavos > 0 && (
+                            <>
+                              <br />
+                              <span class="apagado letra-chica">
+                                {formatoMXN(a.aplicado_centavos)} a cápitas de {a.aplicado_a}
+                              </span>
+                            </>
+                          )}
+                        </>
                       ) : a.valor_estimado_centavos != null ? (
                         <span class="apagado">≈ {formatoMXN(a.valor_estimado_centavos)}</span>
                       ) : (
@@ -211,6 +253,60 @@ Astro.response.status = estado;
         se consulta en Ingresos. Aquí solo se distingue su origen.
       </p>
     </section>
+
+    {
+      puedeAplicar && porAplicar.length > 0 && (
+        <section class="tarjeta">
+          <h2>Aplicar un donativo a cápitas</h2>
+          <p class="apagado">
+            Cuando el donante decide que su donativo cubra las cápitas de un hermano. El dinero
+            ya está en la caja: sale del donativo y entra como cápita del hermano en la misma
+            bolsa, así el saldo no cambia. Se aplica del mes más antiguo que deba y, si sobra,
+            queda como saldo a favor.
+          </p>
+          <details open={seccion === 'aplicar'}>
+            <summary>Aplicar</summary>
+            <Formulario csrf={sesion.csrfToken} nonce={nonceAplicar} accionInterna="aplicar">
+              <Selector
+                nombre="aportacion_id"
+                etiqueta={ETIQUETAS.aportacion_id!}
+                opciones={opcionesDonativo}
+                valor={valores.aportacion_id}
+                error={seccion === 'aplicar' ? errores.aportacion_id : undefined}
+                requerido
+              />
+              <Selector
+                nombre="hermano_id"
+                etiqueta="Hermano al que se le cubren las cápitas"
+                opciones={opcionesHermano}
+                valor={seccion === 'aplicar' ? valores.hermano_id : undefined}
+                error={seccion === 'aplicar' ? errores.hermano_id : undefined}
+                requerido
+              />
+              <Campo
+                nombre="monto"
+                etiqueta={ETIQUETAS.monto!}
+                valor={seccion === 'aplicar' ? valores.monto : undefined}
+                error={seccion === 'aplicar' ? errores.monto : undefined}
+                modoTeclado="decimal"
+                monto
+                requerido
+                ayuda="No puede pasar de lo que queda del donativo."
+              />
+              <Campo
+                nombre="motivo"
+                etiqueta={ETIQUETAS.motivo!}
+                valor={seccion === 'aplicar' ? valores.motivo : undefined}
+                error={seccion === 'aplicar' ? errores.motivo : undefined}
+                requerido
+                marcador="Por decisión del donante"
+              />
+              <button class="btn btn--primary" type="submit">Aplicar a cápitas</button>
+            </Formulario>
+          </details>
+        </section>
+      )
+    }
 
     <div class="rejilla">
       <section class="tarjeta">

@@ -10,7 +10,7 @@ import { esNivelVM } from '../tipos';
 import { guardarComprobante } from '../archivos';
 import { registrarEn } from '../bitacora';
 import { consumirNonce } from '../csrf';
-import { enTransaccion, unaFila } from '../db';
+import { enTransaccion, unaFila, type Tx } from '../db';
 import {
   aplicarACargo,
   asignarCapitaEnBase,
@@ -183,6 +183,34 @@ export interface ResultadoPago {
 }
 
 /**
+ * Aplica un pago de cápita ya registrado del mes más antiguo con saldo hacia
+ * adelante. Lo que sobra queda como saldo a favor. Lo usan el pago normal y la
+ * aplicación de un donativo.
+ */
+export async function aplicarPagoACargos(
+  tx: Tx,
+  movimientoId: number,
+  hermanoId: number,
+  anio: number,
+  monto: number,
+  usuarioId: number,
+): Promise<{ aplicado: number; restante: number; meses: string[] }> {
+  const pendientes = await cargosConSaldo(tx, hermanoId, anio);
+  let restante = monto;
+  const meses: string[] = [];
+
+  for (const cargo of pendientes) {
+    if (restante <= 0) break;
+    const aplica = Math.min(restante, cargo.saldo_centavos);
+    await aplicarACargo(tx, movimientoId, cargo.capita_cargo_id, aplica, usuarioId);
+    restante -= aplica;
+    meses.push(nombrePeriodoCorto(cargo.periodo.slice(0, 7)));
+  }
+
+  return { aplicado: monto - restante, restante, meses };
+}
+
+/**
  * Registra un pago de cápita y lo aplica del mes más antiguo con saldo hacia
  * adelante. Lo que sobra queda visible como saldo a favor: ni se pierde ni se
  * adelanta a un mes que el hermano no pidió cubrir.
@@ -245,19 +273,14 @@ export async function registrarPagoCapita(
       usuarioId,
     );
 
-    /* Aplicación del mes más antiguo hacia adelante. */
-    let restante = datos.monto;
-    const meses: string[] = [];
-
-    for (const cargo of pendientes) {
-      if (restante <= 0) break;
-      const aplica = Math.min(restante, cargo.saldo_centavos);
-      await aplicarACargo(tx, movimientoId, cargo.capita_cargo_id, aplica, usuarioId);
-      restante -= aplica;
-      meses.push(nombrePeriodoCorto(cargo.periodo.slice(0, 7)));
-    }
-
-    const aplicado = datos.monto - restante;
+    const { aplicado, restante, meses } = await aplicarPagoACargos(
+      tx,
+      movimientoId,
+      datos.hermano_id,
+      ctx.anio,
+      datos.monto,
+      usuarioId,
+    );
 
     await registrarEn(tx, {
       usuarioId,

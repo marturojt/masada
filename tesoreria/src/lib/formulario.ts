@@ -215,6 +215,8 @@ export async function procesarFormulario<T>(
 /** Mensajes de éxito. Nunca se imprime en el HTML lo que venga en la query. */
 const AVISOS: Record<string, string> = {
   pago: 'Pago registrado.',
+  donativo_aplicado:
+    'Donativo aplicado a las cápitas del hermano. El saldo de la caja no cambió.',
   saldo_aplicado: 'Saldo a favor aplicado a los meses pendientes.',
   traspaso: 'Traspaso registrado.',
   hermano_nuevo: 'Hermano dado de alta. Falta asignarle su modalidad de cápita.',

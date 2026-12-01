@@ -4,7 +4,7 @@
  * página y la hoja impresa: con `impresion`, sin estilos de pantalla ni enlaces.
  */
 import type { EstadoDetallado, MovimientoDetalle } from '@lib/datos/estado-detallado';
-import { notaDeMovimiento } from '@lib/datos/estado-detallado';
+import { netoDe, notaDeMovimiento } from '@lib/datos/estado-detallado';
 import { CLASE_ESTADO_EGRESO, NOMBRE_ESTADO_EGRESO } from '@lib/datos/egresos';
 import { formatoMXN } from '@lib/dinero';
 import { formatoFechaCorta, nombrePeriodo } from '@lib/fechas';
@@ -38,7 +38,7 @@ const porMes = (lista: MovimientoDetalle[]) => {
     const mes = m.periodo.slice(0, 7);
     grupos.set(mes, [...(grupos.get(mes) ?? []), m]);
   }
-  return [...grupos.entries()].map(([mes, movs]) => ({ mes, movs, total: suma(movs, (x) => x.monto_centavos - x.ajustado_centavos) }));
+  return [...grupos.entries()].map(([mes, movs]) => ({ mes, movs, total: suma(movs, netoDe) }));
 };
 
 const librosIngresos = porMes(d.ingresos);
@@ -53,17 +53,18 @@ const resultadoMes = (m: (typeof d.meses)[number]) =>
   m.ingresos_centavos - m.egresos_centavos + m.correcciones_centavos;
 const mejorMes = [...d.meses].sort((a, b) => resultadoMes(b) - resultadoMes(a))[0];
 const conMovimiento = d.meses.filter((m) => m.ingresos_centavos !== 0 || m.egresos_centavos !== 0);
-const hayCorrecciones = d.correcciones.length > 0;
-/* En el libro, el total del mes es lo real: lo capturado menos lo corregido después. */
-const netoLibro = (m: MovimientoDetalle) => m.monto_centavos - m.ajustado_centavos;
+const hayCorrecciones = d.correcciones.length > 0 || d.reclasificaciones.length > 0;
+/* En el libro, el total del mes es lo real: lo capturado menos lo corregido o aplicado después. */
+const netoLibro = netoDe;
+const restaDeIngresos = r.ingresosCorregidos + r.ingresosReclasificados;
 ---
 
 <section class={bloque} id="ingresos-egresos">
   <h2>Ingresos y egresos {anio}</h2>
   <p class="apagado">
     Todo el dinero que entró y salió en el ejercicio, del primer movimiento al último. Las
-    correcciones de captura no son dinero que entró o salió: se restan del movimiento que
-    corrigen y se listan al final. Los traspasos entre banco y efectivo tampoco son
+    correcciones de captura y los donativos aplicados a cápitas no son dinero que entró o
+    salió: se restan del movimiento de origen y se listan al final. Los traspasos entre banco y efectivo tampoco son
     ingresos ni egresos y van aparte.
   </p>
 
@@ -72,13 +73,18 @@ const netoLibro = (m: MovimientoDetalle) => m.monto_centavos - m.ajustado_centav
     <table class={tabla}>
       <tbody>
         <tr><th scope="row">Saldo de apertura</th><td class="num">{formatoMXN(r.apertura)}</td></tr>
-        {r.ingresosCorregidos > 0 && (
+        {restaDeIngresos > 0 && (
           <>
             <tr><th scope="row" class="sangria">Ingresos capturados ({cuenta(r.movIngresos, 'movimiento', 'movimientos')})</th><td class="num">{formatoMXN(r.ingresosCapturados)}</td></tr>
-            <tr><th scope="row" class="sangria">Menos correcciones de captura</th><td class="num">{resta(r.ingresosCorregidos)}</td></tr>
+            {r.ingresosCorregidos > 0 && (
+              <tr><th scope="row" class="sangria">Menos correcciones de captura</th><td class="num">{resta(r.ingresosCorregidos)}</td></tr>
+            )}
+            {r.ingresosReclasificados > 0 && (
+              <tr><th scope="row" class="sangria">Menos reclasificaciones (donativos aplicados a cápitas)</th><td class="num">{resta(r.ingresosReclasificados)}</td></tr>
+            )}
           </>
         )}
-        <tr><th scope="row">Ingresos{r.ingresosCorregidos > 0 ? ' reales' : ` (${cuenta(r.movIngresos, 'movimiento', 'movimientos')})`}</th><td class="num">{formatoMXN(r.ingresos)}</td></tr>
+        <tr><th scope="row">Ingresos{restaDeIngresos > 0 ? ' reales' : ` (${cuenta(r.movIngresos, 'movimiento', 'movimientos')})`}</th><td class="num">{formatoMXN(r.ingresos)}</td></tr>
         {r.egresosCorregidos > 0 && (
           <>
             <tr><th scope="row" class="sangria">Egresos capturados ({cuenta(r.movEgresos, 'movimiento', 'movimientos')})</th><td class="num">{formatoMXN(r.egresosCapturados)}</td></tr>
@@ -119,8 +125,8 @@ const netoLibro = (m: MovimientoDetalle) => m.monto_centavos - m.ajustado_centav
   <h3>Mes por mes</h3>
   {hayCorrecciones && (
     <p class="apagado letra-media">
-      Las correcciones de captura van en su propia columna, en el mes en que se
-      registraron, para que el resultado y los saldos sean los mismos que en el corte.
+      Las correcciones de captura y las reclasificaciones van en su propia columna, en el
+      mes en que se registraron, para que el resultado y los saldos sean los mismos que en el corte.
     </p>
   )}
   <div class={envoltura}>
@@ -370,7 +376,7 @@ const netoLibro = (m: MovimientoDetalle) => m.monto_centavos - m.ajustado_centav
                     <td>{m.tiene_comprobante ? 'Sí' : 'No'}</td>
                     <td>{m.capturado_por ?? '—'}</td>
                     <td class="num">
-                      {m.ajustado_centavos !== 0 ? (
+                      {netoLibro(m) !== m.monto_centavos ? (
                         <>
                           <s class="apagado">{formatoMXN(m.monto_centavos)}</s>
                           <span class="en-bloque">{formatoMXN(netoLibro(m))}</span>
@@ -559,5 +565,49 @@ const netoLibro = (m: MovimientoDetalle) => m.monto_centavos - m.ajustado_centav
         </tfoot>
       </table>
     </div>
+  )}
+
+  {d.reclasificaciones.length > 0 && (
+    <>
+      <h3 id="reclasificaciones">Reclasificaciones</h3>
+      <p class="apagado">
+        Dinero que ya estaba en la caja y cambió de concepto: un donativo que el donante
+        aplicó a las cápitas de un hermano, o un sobrante de cápita que el hermano dejó como
+        donativo. Sale de un concepto y entra al otro en la misma bolsa, así que el saldo no
+        cambia.
+      </p>
+      <div class={envoltura}>
+        <table class:list={[tabla, 'libro']}>
+          <thead>
+            <tr>
+              <th scope="col">Fecha</th>
+              <th scope="col">Qué pasó</th>
+              <th scope="col">Hermano</th>
+              <th scope="col">Motivo</th>
+              <th scope="col">Capturó</th>
+              <th scope="col" class="num">Monto</th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.reclasificaciones.map(({ ajuste: a, origen: o, concepto }) => (
+              <tr>
+                <td class="sin-corte">{formatoFechaCorta(a.fecha)}</td>
+                <td>
+                  {a.descripcion}
+                  <span class="nota-linea en-bloque letra-menor apagado">
+                    Se resta de {concepto}
+                    {o ? `, ${o.folio ? `${o.folio} ` : ''}del ${formatoFechaCorta(o.fecha)}` : ''}
+                  </span>
+                </td>
+                <td>{a.hermano_nombre ?? '—'}</td>
+                <td>{a.motivo_reclasificacion ?? '—'}</td>
+                <td>{a.capturado_por ?? '—'}</td>
+                <td class="num">{formatoMXN(a.monto_centavos)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   )}
 </section>
