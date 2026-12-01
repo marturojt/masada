@@ -1,16 +1,19 @@
 ---
 /*
- * Ingresos que no son cápita: cuotas de grado del candidato, donativos y otros.
- * Las cápitas viven en su propio módulo porque hay que aplicarlas a los meses
- * que cubren.
+ * Ingresos del ejercicio en dos pestañas: los que no son cápita (cuotas de
+ * grado, donativos, devoluciones y otros) y los pagos de cápita. Las cápitas se
+ * registran en su propio módulo porque hay que aplicarlas a los meses que
+ * cubren; aquí solo se consultan. La pestaña viaja en la dirección (?vista=).
  */
 import LayoutAdmin from '@layouts/LayoutAdmin.astro';
 import TablaMovimientos from '@componentes/TablaMovimientos.astro';
 import Aviso from '@componentes/Aviso.astro';
+import Segmentos from '@componentes/Segmentos.astro';
 import { anioDeUrl, ejercicioVigente, listarEjercicios } from '@lib/datos/ejercicios';
 import { sonImagenes } from '@lib/archivos';
 import { ajustadosDeVarios, foliosDeRecibo, listarMovimientos } from '@lib/datos/movimientos';
 import { formatoMXN } from '@lib/dinero';
+import { nombrePeriodo } from '@lib/fechas';
 import { avisoDe, idDeUrl } from '@lib/formulario';
 import { requerirSesion } from '@lib/sesion';
 import { cuenta } from '@lib/texto';
@@ -22,12 +25,18 @@ const ejercicios = await listarEjercicios();
 const vigente = await ejercicioVigente();
 const anio = anioDeUrl(Astro.url, ejercicios, vigente.anio);
 
-/* Todo ingreso menos las cápitas, que tienen su propia pantalla. */
-const movimientos = await listarMovimientos({
-  anio,
-  tipo: 'ingreso',
-  tiposEspeciales: ['cuota_grado', 'donativo', 'devolucion_por_comprobar', 'otro'],
-});
+const vista = Astro.url.searchParams.get('vista') === 'capitas' ? 'capitas' : 'otros';
+const esCapitas = vista === 'capitas';
+
+const [otros, capitas] = await Promise.all([
+  listarMovimientos({
+    anio,
+    tipo: 'ingreso',
+    tiposEspeciales: ['cuota_grado', 'donativo', 'devolucion_por_comprobar', 'otro'],
+  }),
+  listarMovimientos({ anio, tipo: 'ingreso', tiposEspeciales: ['capita'] }),
+]);
+const movimientos = esCapitas ? capitas : otros;
 
 const folios = new Map(
   (await foliosDeRecibo(movimientos.map((m) => m.id))).map((f) => [f.movimiento_id, f.folio]),
@@ -47,9 +56,14 @@ const imagenes = await sonImagenes(
 const netoDe = (m: { id: number; monto_centavos: number }): number =>
   m.monto_centavos - (ajustados.get(m.id) ?? 0);
 
+/* El resumen: por concepto en otros ingresos; por mes en cápitas, que son un solo concepto. */
 const porTipo = new Map<string, number>();
-for (const m of movimientos) {
-  porTipo.set(m.concepto_nombre, (porTipo.get(m.concepto_nombre) ?? 0) + netoDe(m));
+const ordenados = esCapitas
+  ? [...movimientos].sort((a, b) => a.fecha.localeCompare(b.fecha))
+  : movimientos;
+for (const m of ordenados) {
+  const clave = esCapitas ? nombrePeriodo(m.fecha.slice(0, 7)) : m.concepto_nombre;
+  porTipo.set(clave, (porTipo.get(clave) ?? 0) + netoDe(m));
 }
 const total = movimientos.reduce((s, m) => s + netoDe(m), 0);
 
@@ -59,16 +73,23 @@ const avisoEnlaces = [
   ...(movAviso && folios.has(movAviso)
     ? [{ href: `/recibos/${movAviso}`, texto: `Ver e imprimir el recibo ${folios.get(movAviso)}` }]
     : []),
-  ...(aviso ? [{ href: '/ingresos/nuevo', texto: 'Registrar otro ingreso' }] : []),
+  ...(aviso && !esCapitas ? [{ href: '/ingresos/nuevo', texto: 'Registrar otro ingreso' }] : []),
 ];
 const totalAjustado = movimientos.reduce((s, m) => s + (ajustados.get(m.id) ?? 0), 0);
+const conAnio = (v: string | null) => {
+  const q = new URLSearchParams();
+  if (anio !== vigente.anio) q.set('anio', String(anio));
+  if (v) q.set('vista', v);
+  const t = q.toString();
+  return `/ingresos${t ? `?${t}` : ''}`;
+};
 ---
 
 <LayoutAdmin titulo="Ingresos" sesion={sesion}>
   <div class="barra__contexto" slot="contexto">
     <span>Ejercicio {anio}</span>
     <span>
-      Ingresos distintos de cápita: {formatoMXN(total)}
+      {esCapitas ? 'Pagos de cápita' : 'Ingresos distintos de cápita'}: {formatoMXN(total)}
       {totalAjustado > 0 && ' (neto de ajustes)'}
     </span>
   </div>
@@ -77,19 +98,41 @@ const totalAjustado = movimientos.reduce((s, m) => s + (ajustados.get(m.id) ?? 0
 
   <div class="encabezado">
     <h1>Ingresos</h1>
-    <a class="btn btn--primary" href="/ingresos/nuevo">Registrar ingreso</a>
+    {esCapitas ? (
+      <a class="btn btn--primary" href="/capitas/pagos/nuevo">Registrar pago de cápita</a>
+    ) : (
+      <a class="btn btn--primary" href="/ingresos/nuevo">Registrar ingreso</a>
+    )}
+  </div>
+
+  <div class="barra-filtros">
+    <Segmentos
+      etiqueta="Ver"
+      opciones={[
+        { texto: 'Otros ingresos', href: conAnio(null), activa: !esCapitas, cuenta: otros.length },
+        { texto: 'Cápitas', href: conAnio('capitas'), activa: esCapitas, cuenta: capitas.length },
+      ]}
+    />
   </div>
 
   <p class="apagado letra-media">
-    Aquí van las cuotas de grado que paga el candidato, los donativos y las
-    devoluciones de gastos por comprobar. Las cápitas se registran en
-    <a href="/capitas">Cápitas</a>.
+    {esCapitas ? (
+      <>
+        Los pagos de cápita del ejercicio, con su recibo. Se registran desde
+        <a href="/capitas">Cápitas</a>, donde se aplican a los meses que cubren.
+      </>
+    ) : (
+      <>
+        Las cuotas de grado, los donativos y las devoluciones de gastos por comprobar. Las
+        cápitas están en la otra pestaña.
+      </>
+    )}
   </p>
 
   {
     porTipo.size > 0 && (
       <section class="tarjeta abajo-l">
-        <h2>Por concepto</h2>
+        <h2>{esCapitas ? 'Por mes de pago' : 'Por concepto'}</h2>
         <div class="tabla-envoltura">
           <table class="tabla">
             <tbody>
@@ -117,8 +160,12 @@ const totalAjustado = movimientos.reduce((s, m) => s + (ajustados.get(m.id) ?? 0
     ajustados={ajustados}
     imagenes={imagenes}
     movimientos={movimientos}
-    titulo={`${cuenta(movimientos.length, 'movimiento', 'movimientos')} de ingreso en ${anio}`}
+    titulo={esCapitas
+      ? `${cuenta(movimientos.length, 'pago', 'pagos')} de cápita en ${anio}`
+      : `${cuenta(movimientos.length, 'movimiento', 'movimientos')} de ingreso en ${anio}`}
     folios={folios}
-    vacio="Todavía no hay ingresos distintos de cápita en este ejercicio."
+    vacio={esCapitas
+      ? 'Todavía no hay pagos de cápita en este ejercicio.'
+      : 'Todavía no hay ingresos distintos de cápita en este ejercicio.'}
   />
 </LayoutAdmin>
