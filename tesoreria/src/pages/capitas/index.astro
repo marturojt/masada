@@ -1,16 +1,24 @@
 ---
-/* Panel de cápitas del ejercicio: quién está al corriente y quién debe. */
+/*
+ * Panel de cápitas del ejercicio: quién está al corriente y quién debe. Los
+ * activos van agrupados por grado; las bajas, aparte, con lo que quedaron
+ * debiendo aunque sea de otro año. Al cambiar de ejercicio, lo vencido de años
+ * anteriores se sigue viendo junto al nombre.
+ */
 import LayoutAdmin from '@layouts/LayoutAdmin.astro';
 import Aviso from '@componentes/Aviso.astro';
 import { historiaDelPlan } from '@lib/capitas-historia';
 import MatrizCapitas from '@componentes/MatrizCapitas.astro';
+import Segmentos from '@componentes/Segmentos.astro';
+import { agruparPorGrado } from '@lib/capitas-matriz';
 import {
   NOMBRE_MODALIDAD,
+  adeudoDeAniosAnteriores,
   adeudosDelAnio,
+  bajasConAdeudo,
   cargosVencidos,
   estadosDeCuenta,
   planesVigentes,
-  resumenCapitas,
   sinPlan,
   textoSituacion,
 } from '@lib/datos/capitas';
@@ -18,7 +26,9 @@ import { anioDeUrl, ejercicioVigente, listarEjercicios } from '@lib/datos/ejerci
 import { formatoMXN } from '@lib/dinero';
 import { formatoFechaCorta } from '@lib/fechas';
 import { avisoDe } from '@lib/formulario';
+import { NOMBRE_MOTIVO_BAJA } from '@lib/esquemas/hermano';
 import { requerirSesion } from '@lib/sesion';
+import { NOMBRE_GRADO } from '@lib/tipos';
 
 const sesion = requerirSesion(Astro);
 const aviso = avisoDe(Astro.url.searchParams.get('ok'));
@@ -27,27 +37,49 @@ const ejercicios = await listarEjercicios();
 const vigente = await ejercicioVigente();
 const anio = anioDeUrl(Astro.url, ejercicios, vigente.anio);
 
-const [adeudos, estados, resumen, faltantes, planes] = await Promise.all([
+const [adeudos, todos, faltantes, planes, anterior, bajas] = await Promise.all([
   adeudosDelAnio(anio),
   estadosDeCuenta(anio),
-  resumenCapitas(anio),
   sinPlan(anio),
   planesVigentes(anio),
+  adeudoDeAniosAnteriores(anio),
+  bajasConAdeudo(anio),
 ]);
 
 const mapaPlanes = new Map(planes.map((p) => [p.hermano_id, p]));
-const conAdeudo = estados.filter((e) => e.vencido_centavos > 0);
-const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
+/* Los activos son la cobranza del año; las bajas van en su propia sección. */
+const estados = todos.filter((e) => e.estatus !== 'baja');
+const estadosBaja = todos.filter((e) => e.estatus === 'baja');
+const grupos = agruparPorGrado(estados);
+const deAntes = (id: number) => anterior.get(id) ?? 0;
+const hayAnterior = estados.some((e) => deAntes(e.hermano_id) > 0);
+const conAdeudo = estados.filter((e) => e.vencido_centavos > 0 || deAntes(e.hermano_id) > 0);
+const aFavor = todos.filter((e) => e.saldo_a_favor_centavos > 0);
+
+const suma = (f: (e: (typeof estados)[number]) => number) => estados.reduce((t, e) => t + f(e), 0);
+const resumen = {
+  esperado: suma((e) => e.esperado_centavos),
+  pagado: suma((e) => e.pagado_centavos),
+  vencido: suma((e) => e.vencido_centavos),
+  por_vencer: suma((e) => e.por_vencer_centavos),
+  al_corriente: estados.filter((e) => e.al_corriente && deAntes(e.hermano_id) === 0).length,
+};
+const anteriorTotal = estados.reduce((t, e) => t + deAntes(e.hermano_id), 0);
+const debenBajas = bajas.reduce((t, b) => t + b.adeudo_centavos, 0);
+/* Al corriente de verdad: sin meses vencidos este año ni deuda de antes. */
+const alDia = (e: (typeof estados)[number]) => e.al_corriente && deAntes(e.hermano_id) === 0;
 ---
 
 <LayoutAdmin titulo="Cápitas" sesion={sesion}>
   <div class="barra__contexto" slot="contexto">
     <span>Ejercicio {anio}</span>
-    <span>Esperado: {formatoMXN(resumen?.esperado ?? 0)}</span>
-    <span>Cobrado: {formatoMXN(resumen?.pagado ?? 0)}</span>
-    <span>Vencido: {formatoMXN(resumen?.vencido ?? 0)}</span>
-    <span>Por vencer: {formatoMXN(resumen?.por_vencer ?? 0)}</span>
-    <span>{resumen?.al_corriente ?? 0} al corriente, {resumen?.con_adeudo ?? 0} con adeudo</span>
+    <span>Esperado: {formatoMXN(resumen.esperado)}</span>
+    <span>Cobrado: {formatoMXN(resumen.pagado)}</span>
+    <span>Vencido: {formatoMXN(resumen.vencido)}</span>
+    <span>Por vencer: {formatoMXN(resumen.por_vencer)}</span>
+    {anteriorTotal > 0 && <span>De años anteriores: {formatoMXN(anteriorTotal)}</span>}
+    <span>{resumen.al_corriente} de {estados.length} al corriente</span>
+    {debenBajas > 0 && <span>Bajas: {formatoMXN(debenBajas)}</span>}
   </div>
 
   <Aviso texto={aviso} />
@@ -59,6 +91,23 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
       <a class="btn btn--ghost" href="/capitas/asignar">Asignar modalidad</a>
     </div>
   </div>
+
+  {
+    ejercicios.length > 1 && (
+      <div class="barra-filtros">
+        <Segmentos
+          etiqueta="Ejercicio"
+          opciones={[...ejercicios]
+            .sort((a, b) => b.anio - a.anio)
+            .map((e) => ({
+              texto: String(e.anio),
+              href: e.anio === vigente.anio ? '/capitas' : `/capitas?anio=${e.anio}`,
+              activa: e.anio === anio,
+            }))}
+        />
+      </div>
+    )
+  }
 
   {
     faltantes.length > 0 && (
@@ -90,7 +139,14 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
       </div>
     ) : (
       <>
-        <MatrizCapitas anio={anio} adeudos={adeudos} estados={estados} planes={mapaPlanes} />
+        <MatrizCapitas
+          anio={anio}
+          adeudos={adeudos}
+          estados={estados}
+          planes={mapaPlanes}
+          agrupar
+          anterior={anterior}
+        />
 
         <section class="tarjeta arriba-xl">
           <h2>Estado por hermano</h2>
@@ -99,16 +155,21 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
           </p>
 
           {/* En celular, una tarjeta por hermano en lugar de ocho columnas. */}
+          {grupos.map((g) => (
+          <>
+          <h3 class="solo-celular arriba-m">
+            {g.titulo} <span class="apagado letra-chica">{g.estados.filter(alDia).length} de {g.estados.length} al corriente</span>
+          </h3>
           <ul class="tarjetas-hermano solo-celular">
-            {estados.map((e) => (
+            {g.estados.map((e) => (
               <li class="tarjeta-hermano">
                 <div class="tarjeta-hermano__cab">
                   <a href={`/capitas/hermano/${e.hermano_id}`}>{e.nombre_completo}</a>
-                  {e.al_corriente ? (
+                  {alDia(e) ? (
                     <span class="insignia insignia--ok">Al corriente</span>
                   ) : (
                     <span class="insignia insignia--alerta">
-                      {textoSituacion(e.modalidad, e.meses_vencidos)}
+                      {e.al_corriente ? 'Debe de años anteriores' : textoSituacion(e.modalidad, e.meses_vencidos)}
                     </span>
                   )}
                 </div>
@@ -124,6 +185,12 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
                     </span>
                   )}
                 </p>
+                {deAntes(e.hermano_id) > 0 && (
+                  <p class="tarjeta-hermano__vencido">
+                    <span class="apagado">De años anteriores</span>
+                    <span class="cifra-grande">{formatoMXN(deAntes(e.hermano_id))}</span>
+                  </p>
+                )}
                 {e.vencido_centavos > 0 && (
                   <p class="tarjeta-hermano__vencido">
                     <span class="apagado">Vencido</span>
@@ -145,6 +212,8 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
               </li>
             ))}
           </ul>
+          </>
+          ))}
 
           <div class="tabla-envoltura solo-escritorio">
             <table class="tabla tabla--fija">
@@ -157,11 +226,21 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
                   <th scope="col" class="num">Exento</th>
                   <th scope="col" class="num">Vencido</th>
                   <th scope="col" class="num">Por vencer</th>
+                  {hayAnterior && <th scope="col" class="num">Años anteriores</th>}
                   <th scope="col">Situación</th>
                 </tr>
               </thead>
+              {grupos.map((g) => (
               <tbody>
-                {estados.map((e) => (
+                <tr class="grupo">
+                  <th scope="colgroup" colspan={hayAnterior ? 9 : 8}>
+                    {g.titulo}
+                    <span class="grupo__cuenta">
+                      {g.estados.filter(alDia).length} de {g.estados.length} al corriente
+                    </span>
+                  </th>
+                </tr>
+                {g.estados.map((e) => (
                   <tr>
                     <th scope="row">
                       <a href={`/capitas/hermano/${e.hermano_id}`}>{e.nombre_completo}</a>
@@ -190,12 +269,17 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
                     <td class="num">
                       {e.por_vencer_centavos > 0 ? formatoMXN(e.por_vencer_centavos) : '—'}
                     </td>
+                    {hayAnterior && (
+                      <td class="num">
+                        {deAntes(e.hermano_id) > 0 ? formatoMXN(deAntes(e.hermano_id)) : '—'}
+                      </td>
+                    )}
                     <td>
-                      {e.al_corriente ? (
+                      {alDia(e) ? (
                         <span class="insignia insignia--ok">Al corriente</span>
                       ) : (
                         <span class="insignia insignia--alerta">
-                          {textoSituacion(e.modalidad, e.meses_vencidos)}
+                          {e.al_corriente ? 'Debe de años anteriores' : textoSituacion(e.modalidad, e.meses_vencidos)}
                         </span>
                       )}
                       {e.saldo_a_favor_centavos > 0 && (
@@ -210,6 +294,7 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
                   </tr>
                 ))}
               </tbody>
+              ))}
             </table>
           </div>
         </section>
@@ -221,14 +306,81 @@ const aFavor = estados.filter((e) => e.saldo_a_favor_centavos > 0);
               {conAdeudo.map((e) => (
                 <li>
                   <a href={`/capitas/hermano/${e.hermano_id}`}>{e.nombre_completo}</a>:{' '}
-                  {formatoMXN(e.vencido_centavos)} vencido
+                  {formatoMXN(e.vencido_centavos + deAntes(e.hermano_id))} vencido
                   {e.meses_vencidos > 0 && <> · {cargosVencidos(e.modalidad, e.meses_vencidos)}</>}
+                  {deAntes(e.hermano_id) > 0 && (
+                    <> · {formatoMXN(deAntes(e.hermano_id))} de años anteriores</>
+                  )}
                   {e.por_vencer_centavos > 0 && (
                     <span class="apagado"> · más {formatoMXN(e.por_vencer_centavos)} por vencer en el año</span>
                   )}
                 </li>
               ))}
             </ul>
+          </section>
+        )}
+
+        {bajas.length > 0 && (
+          <section class="tarjeta arriba-l" id="bajas">
+            <h2>Bajas</h2>
+            <p class="apagado letra-chica">
+              Hermanos dados de baja. La baja no perdona la deuda: se cobra hasta el mes de la
+              baja y lo vencido se les sigue debiendo, de este año o de antes. Si alguno se
+              reintegra, el V∴M∴ decide en su ficha si el atrasado se cobra o se condona.
+            </p>
+            <div class="tabla-envoltura">
+              <table class="tabla">
+                <thead>
+                  <tr>
+                    <th scope="col">Hermano</th>
+                    <th scope="col">Baja</th>
+                    <th scope="col">Por año</th>
+                    <th scope="col" class="num">Debe</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bajas.map((b) => (
+                    <tr>
+                      <td>
+                        <a href={`/capitas/hermano/${b.hermano_id}`}>{b.nombre_completo}</a>
+                        <span class="nota-linea en-bloque letra-menor apagado">{NOMBRE_GRADO[b.grado]}</span>
+                      </td>
+                      <td>
+                        {formatoFechaCorta(b.fecha_baja)}
+                        <span class="nota-linea en-bloque letra-menor apagado">
+                          {NOMBRE_MOTIVO_BAJA[b.motivo_baja] ?? b.motivo_baja}
+                        </span>
+                      </td>
+                      <td>
+                        {b.por_anio.length === 0
+                          ? <span class="apagado">Sin adeudo</span>
+                          : b.por_anio.map((a) => `${a.anio}: ${formatoMXN(a.centavos)}`).join(' · ')}
+                      </td>
+                      <td class="num">{b.adeudo_centavos > 0 ? formatoMXN(b.adeudo_centavos) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="3">Total que deben las bajas</td>
+                    <td class="num">{formatoMXN(debenBajas)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+
+            {estadosBaja.length > 0 && (
+              <div class="arriba-l">
+                <MatrizCapitas
+                  anio={anio}
+                  adeudos={adeudos}
+                  estados={estadosBaja}
+                  planes={mapaPlanes}
+                  titulo={`Sus cápitas de ${anio}, mes por mes`}
+                  prefijo="baja"
+                />
+              </div>
+            )}
           </section>
         )}
 

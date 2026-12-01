@@ -3,7 +3,8 @@
  * símbolo de cada estado, su nombre en texto y la rejilla hermano por mes. Así
  * la pantalla, la hoja impresa y el CSV dicen siempre lo mismo.
  */
-import type { AdeudoMes } from './datos/capitas';
+import type { AdeudoMes, EstadoCuenta } from './datos/capitas';
+import { NOMBRE_GRADO_PLURAL, type Grado } from './tipos';
 
 /* Se distinguen por forma, no por color: se leen igual en blanco y negro. */
 export const SIMBOLO_MES: Record<string, string> = {
@@ -38,4 +39,26 @@ export function matrizPorHermano(adeudos: AdeudoMes[]): Map<number, Map<number, 
     porHermano.set(a.hermano_id, fila);
   }
   return porHermano;
+}
+
+export interface GrupoGrado {
+  grado: Grado;
+  titulo: string;
+  estados: EstadoCuenta[];
+  alCorriente: number;
+}
+
+/** Los hermanos en grupos por grado: maestros, compañeros y aprendices. */
+export function agruparPorGrado(estados: EstadoCuenta[]): GrupoGrado[] {
+  return (['maestro', 'companero', 'aprendiz'] as const)
+    .map((grado) => {
+      const lista = estados.filter((e) => e.grado === grado);
+      return {
+        grado,
+        titulo: NOMBRE_GRADO_PLURAL[grado],
+        estados: lista,
+        alCorriente: lista.filter((e) => e.al_corriente).length,
+      };
+    })
+    .filter((g) => g.estados.length > 0);
 }

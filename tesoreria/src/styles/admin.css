@@ -694,6 +694,25 @@
     white-space: nowrap;
   }
 
+  /* Renglón que abre un grupo (un grado, un mes): separa sin competir con los datos. */
+  .tabla tr.grupo th {
+    background: var(--relleno-paso);
+    color: var(--gold);
+    font-weight: 600;
+    padding-block: 0.55rem;
+    border-top: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .tabla tr.grupo .grupo__cuenta {
+    margin-left: 0.6rem;
+    font-family: var(--font-body, inherit);
+    font-size: 0.8rem;
+    letter-spacing: normal;
+    text-transform: none;
+    font-weight: 400;
+    color: var(--md-sys-color-on-surface-variant);
+  }
+
   .tabla tfoot td {
     font-weight: 600;
     border-top: 2px solid var(--gold-border);

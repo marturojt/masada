@@ -87,6 +87,56 @@ export const adeudosDelAnio = (anio: number): Promise<AdeudoMes[]> =>
     [anio],
   );
 
+/**
+ * Lo vencido de ejercicios anteriores, por hermano. Al pasar de año, quien
+ * quedó debiendo no debe verse al corriente solo porque el año nuevo empezó.
+ */
+export const adeudoDeAniosAnteriores = async (anio: number): Promise<Map<number, number>> => {
+  const filas = await consulta<{ hermano_id: number; vencido_centavos: number }>(
+    `select hermano_id, sum(saldo_centavos)::int as vencido_centavos
+       from v_adeudo_capita_mes
+      where ejercicio_anio < $1 and saldo_centavos > 0
+      group by hermano_id`,
+    [anio],
+  );
+  return new Map(filas.map((f) => [f.hermano_id, f.vencido_centavos]));
+};
+
+/** Un hermano de baja con lo que quedó debiendo, de cualquier ejercicio. */
+export interface BajaConAdeudo {
+  hermano_id: number;
+  nombre_completo: string;
+  grado: Grado;
+  fecha_baja: string;
+  motivo_baja: string;
+  adeudo_centavos: number;
+  /** Lo que debe por ejercicio, de lo más viejo a lo más nuevo. */
+  por_anio: { anio: number; centavos: number }[];
+}
+
+/**
+ * Los hermanos de baja hasta ese ejercicio. Se listan aunque ya no tengan
+ * cápita en el año que se ve: su deuda de años anteriores sigue viva.
+ */
+export const bajasConAdeudo = (anio: number): Promise<BajaConAdeudo[]> =>
+  consulta<BajaConAdeudo>(
+    `select h.id as hermano_id, h.nombre_completo, h.grado, h.fecha_baja::text, h.motivo_baja,
+            coalesce((select sum(x.saldo_centavos) from v_adeudo_capita_mes x
+                       where x.hermano_id = h.id and x.saldo_centavos > 0
+                         and x.ejercicio_anio <= $1), 0)::int as adeudo_centavos,
+            coalesce((select json_agg(json_build_object('anio', a.anio, 'centavos', a.centavos)
+                                      order by a.anio)
+                        from (select x.ejercicio_anio as anio, sum(x.saldo_centavos)::int as centavos
+                                from v_adeudo_capita_mes x
+                               where x.hermano_id = h.id and x.saldo_centavos > 0
+                                 and x.ejercicio_anio <= $1
+                               group by x.ejercicio_anio) a), '[]'::json) as por_anio
+       from hermano h
+      where h.estatus = 'baja' and extract(year from h.fecha_baja)::int <= $1
+      order by adeudo_centavos desc, h.nombre_completo`,
+    [anio],
+  );
+
 export const adeudosDeHermano = (hermanoId: number, anio: number): Promise<AdeudoMes[]> =>
   consulta<AdeudoMes>(
     `select * from v_adeudo_capita_mes

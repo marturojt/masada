@@ -8,7 +8,14 @@ import { formatoCifra } from '@lib/dinero';
 import { MESES_CORTOS, nombrePeriodo } from '@lib/fechas';
 
 import { historiaDelPlan, type PlanConHistoria } from '@lib/capitas-historia';
-import { LEYENDA_MATRIZ, matrizPorHermano, SIMBOLO_MES, TEXTO_MES } from '@lib/capitas-matriz';
+import {
+  agruparPorGrado,
+  LEYENDA_MATRIZ,
+  matrizPorHermano,
+  SIMBOLO_MES,
+  TEXTO_MES,
+} from '@lib/capitas-matriz';
+import { formatoMXN } from '@lib/dinero';
 
 interface Props {
   anio: number;
@@ -18,9 +25,31 @@ interface Props {
   estados: EstadoCuenta[];
   /** Si la página ya pone su propio título, el de la tabla queda solo para lectores. */
   conTitulo?: boolean;
+  /** Título visible de la tabla, si no es el de siempre. */
+  titulo?: string;
+  /** En grupos por grado: maestros, compañeros y aprendices. */
+  agrupar?: boolean;
+  /** Lo vencido de años anteriores por hermano, para que no se vea al corriente. */
+  anterior?: Map<number, number>;
+  /** Prefijo de los id de los globos, si hay dos matrices en la página. */
+  prefijo?: string;
 }
 
-const { anio, adeudos, estados, planes, conTitulo = true } = Astro.props;
+const {
+  anio,
+  adeudos,
+  estados,
+  planes,
+  conTitulo = true,
+  titulo,
+  agrupar = false,
+  anterior,
+  prefijo = 'm',
+} = Astro.props;
+
+const grupos = agrupar
+  ? agruparPorGrado(estados)
+  : [{ grado: null, titulo: null, estados, alCorriente: 0 }];
 
 const porHermano = matrizPorHermano(adeudos);
 const SIMBOLO = SIMBOLO_MES;
@@ -68,16 +97,28 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
 -->
 <div class="tabla-envoltura">
   <table class="tabla tabla--matriz tabla--fija">
-    <caption class:list={[!conTitulo && 'solo-lectores']}>Cápitas {anio}, mes por mes</caption>
+    <caption class:list={[!conTitulo && 'solo-lectores']}>{titulo ?? `Cápitas ${anio}, mes por mes`}</caption>
     <thead>
       <tr>
         <th scope="col">Hermano</th>
         {meses.map((m) => <th scope="col" class="celda">{MESES_CORTOS[m - 1]}</th>)}
       </tr>
     </thead>
+    {
+      grupos.map((g) => (
     <tbody>
+      {g.titulo && (
+        <tr class="grupo">
+          <th scope="colgroup" colspan="13">
+            {g.titulo}
+            <span class="grupo__cuenta">
+              {g.alCorriente} de {g.estados.length} al corriente
+            </span>
+          </th>
+        </tr>
+      )}
       {
-        estados.map((e) => {
+        g.estados.map((e) => {
           const fila = porHermano.get(e.hermano_id) ?? SIN_CARGOS;
           const plan = planes?.get(e.hermano_id);
           /*
@@ -91,7 +132,8 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
               : plan?.reemplazo_de && plan.reemplazo_de !== e.modalidad
                 ? 'Plan ajustado'
                 : null;
-          const idPlan = `plan-${e.hermano_id}`;
+          const idPlan = `${prefijo}-plan-${e.hermano_id}`;
+          const deAntes = anterior?.get(e.hermano_id) ?? 0;
           return (
             <tr>
               <th scope="row">
@@ -100,6 +142,14 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                   <>
                     {' '}
                     <span class="insignia">Baja</span>
+                  </>
+                )}
+                {deAntes > 0 && (
+                  <>
+                    {' '}
+                    <span class="insignia insignia--alerta" title="Vencido de años anteriores">
+                      Debe {formatoMXN(deAntes)} de antes
+                    </span>
                   </>
                 )}
                 {etiquetaPlan && (
@@ -138,7 +188,7 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                   );
                 }
                 const mes = nombrePeriodo(cargo.periodo.slice(0, 7));
-                const idMes = `mes-${e.hermano_id}-${m}`;
+                const idMes = `${prefijo}-mes-${e.hermano_id}-${m}`;
                 const resumen =
                   `${mes}: ${ETIQUETA[cargo.estado_pago]}, cargo ${formatoCifra(cargo.monto_esperado_centavos)}` +
                   (cargo.pagado_centavos > 0 ? `, pagado ${formatoCifra(cargo.pagado_centavos)}` : '') +
@@ -185,6 +235,8 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
         })
       }
     </tbody>
+      ))
+    }
   </table>
 </div>
 
