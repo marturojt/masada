@@ -66,6 +66,15 @@ export async function enPrueba(cuerpo) {
      */
     await cliente.query('update ejercicio set bolsas_desde = null');
 
+    /*
+     * La migración 038 no deja salir dinero de una bolsa vacía. Las pruebas
+     * arrancan con fondos en las dos bolsas para que pagar algo sea realista;
+     * la que necesite otra apertura (o una caja vacía) la fija ella misma.
+     */
+    await cliente.query(
+      'update ejercicio set apertura_banco_centavos = 10000000, apertura_efectivo_centavos = 10000000',
+    );
+
     await cuerpo({ cliente, tesorero, vm });
   } finally {
     await cliente.query('rollback').catch(() => {});

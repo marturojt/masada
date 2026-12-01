@@ -24,7 +24,7 @@ async function ingreso(cliente, fecha, centavos, usuarioId, clave = 'donativo', 
 test('el saldo final de un mes es el inicial del siguiente', async () => {
   await enPrueba(async ({ cliente, vm }) => {
     await cliente.query(
-      'update ejercicio set apertura_banco_centavos = 500000 where anio = 2026',
+      'update ejercicio set apertura_banco_centavos = 500000, apertura_efectivo_centavos = 0 where anio = 2026',
     );
     await ingreso(cliente, '2026-01-10', 100000, vm);
     await ingreso(cliente, '2026-02-10', 50000, vm);

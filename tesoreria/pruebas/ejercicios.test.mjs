@@ -49,7 +49,7 @@ test('no se puede abrir un año salteado ni repetido', async () => {
 test('cerrar diciembre arrastra la apertura al año ya abierto', async () => {
   await enPrueba(async ({ cliente }) => {
     await cliente.query(
-      'update ejercicio set apertura_banco_centavos = 100000 where anio = 2026',
+      'update ejercicio set apertura_banco_centavos = 100000, apertura_efectivo_centavos = 0 where anio = 2026',
     );
     await cliente.query('select fn_abrir_ejercicio(2027, null, null)');
 

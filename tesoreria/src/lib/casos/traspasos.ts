@@ -10,7 +10,6 @@ import { registrarEn } from '../bitacora';
 import { consumirNonce } from '../csrf';
 import { enTransaccion } from '../db';
 import { insertarTraspaso } from '../datos/traspasos';
-import { saldoDeCaja } from '../datos/movimientos';
 import { formatoMXN } from '../dinero';
 import { ErrorDeNegocio } from '../errores';
 import type { Sesion } from '../sesion';
@@ -37,21 +36,7 @@ export async function registrarTraspaso(
   const deBolsa: Bolsa = datos.direccion === 'deposito' ? 'efectivo' : 'banco';
   const aBolsa: Bolsa = datos.direccion === 'deposito' ? 'banco' : 'efectivo';
 
-  /*
-   * Aviso fuerte pero no bloqueo: si el traspaso deja la bolsa de origen en
-   * negativo, casi siempre es la dirección equivocada. No se bloquea del todo
-   * porque durante una captura atrasada el orden de los registros puede dejar
-   * la bolsa temporalmente corta.
-   */
-  const caja = await saldoDeCaja(Number(datos.fecha.slice(0, 4)));
-  const saldoOrigen = deBolsa === 'banco' ? caja.banco : caja.efectivo;
-  if (datos.monto > saldoOrigen + 100_000_00) {
-    throw new ErrorDeNegocio(
-      `El traspaso (${formatoMXN(datos.monto)}) es mucho mayor que lo que hay en ` +
-        `${deBolsa} (${formatoMXN(saldoOrigen)}). Revisa la dirección y el monto.`,
-      'monto',
-    );
-  }
+  /* Que la bolsa de origen tenga fondos lo valida la base (migración 038). */
 
   let archivoId: number | null = null;
   if (ficha) {
