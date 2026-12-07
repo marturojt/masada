@@ -9,11 +9,11 @@ import {
   LEYENDA_MATRIZ,
   matrizPorHermano,
   SIMBOLO_MES,
-  TEXTO_ANUAL,
   TEXTO_MES,
   tramosDeFila,
 } from '@lib/capitas-matriz';
 import { MESES_CORTOS } from '@lib/fechas';
+import { obtenerEjercicio } from '@lib/datos/ejercicios';
 
 interface Props {
   anio: number;
@@ -21,7 +21,9 @@ interface Props {
   estados: EstadoCuenta[];
 }
 
-const { adeudos, estados } = Astro.props;
+const { anio, adeudos, estados } = Astro.props;
+/* La tarifa de la anualidad de dos pagos, para partirla en sus dos mitades. */
+const montoDosPagos = (await obtenerEjercicio(anio))?.capita_promocion_dos_centavos;
 const porHermano = matrizPorHermano(adeudos);
 const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
 const meses = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -45,7 +47,7 @@ const meses = Array.from({ length: 12 }, (_, i) => i + 1);
               {e.modalidad === 'promocion' && <span class="matriz-impresa__marca"> (promoción)</span>}
               {e.estatus === 'baja' && <span class="matriz-impresa__marca"> (baja)</span>}
             </th>
-            {tramosDeFila(fila ?? SIN_CARGOS).map((t) => {
+            {tramosDeFila(fila ?? SIN_CARGOS, montoDosPagos).map((t) => {
               if (t.tipo === 'mes') {
                 return t.cargo ? (
                   <td class="matriz-impresa__mes" title={TEXTO_MES[t.cargo.estado_pago]}>
@@ -61,10 +63,10 @@ const meses = Array.from({ length: 12 }, (_, i) => i + 1);
                 <td
                   class="matriz-impresa__mes matriz-impresa__anual"
                   colspan={abarca > 1 ? abarca : undefined}
-                  title={TEXTO_ANUAL[t.cargo.estado_pago]}
+                  title={t.texto}
                 >
-                  {SIMBOLO_MES[t.cargo.estado_pago]}
-                  {abarca >= 3 && <> {TEXTO_ANUAL[t.cargo.estado_pago]}</>}
+                  {SIMBOLO_MES[t.estado]}
+                  {abarca >= 3 && <> {t.texto}</>}
                 </td>
               );
             })}

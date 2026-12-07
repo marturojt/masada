@@ -13,11 +13,11 @@ import {
   LEYENDA_MATRIZ,
   matrizPorHermano,
   SIMBOLO_MES,
-  TEXTO_ANUAL,
   TEXTO_MES,
   tramosDeFila,
 } from '@lib/capitas-matriz';
 import { formatoMXN } from '@lib/dinero';
+import { obtenerEjercicio } from '@lib/datos/ejercicios';
 
 interface Props {
   anio: number;
@@ -54,6 +54,8 @@ const grupos = agrupar
   : [{ grado: null, titulo: null, estados, alCorriente: 0 }];
 
 const porHermano = matrizPorHermano(adeudos);
+/* La tarifa de la anualidad de dos pagos, para partirla en sus dos mitades. */
+const montoDosPagos = (await obtenerEjercicio(anio))?.capita_promocion_dos_centavos;
 const SIMBOLO = SIMBOLO_MES;
 
 const CLASE: Record<string, string> = {
@@ -179,7 +181,7 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                   </>
                 )}
               </th>
-              {tramosDeFila(fila).map((t, i) => {
+              {tramosDeFila(fila, montoDosPagos).map((t, i, tramos) => {
                 if (t.tipo === 'mes' && !t.cargo) {
                   return (
                     <td class="celda celda--vacio">
@@ -201,16 +203,22 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                 const idMes = anual
                   ? `${prefijo}-anual-${e.hermano_id}`
                   : `${prefijo}-mes-${e.hermano_id}-${m}`;
-                const primerTramo =
-                  !anual || tramosDeFila(fila).findIndex((x) => x.tipo === 'anual') === i;
+                const anuales = tramos.filter((x) => x.tipo === 'anual');
+                const primerTramo = !anual || tramos.indexOf(anuales[0]!) === i;
+                /* Lo que cubre la anualidad entera, para el globo. */
+                const cubre =
+                  anuales.length > 0
+                    ? `${MESES[(anuales[0] as { desde: number }).desde - 1]} a ${MESES[(anuales.at(-1) as { hasta: number }).hasta - 1]}`
+                    : '';
+                const estado = t.tipo === 'anual' ? t.estado : cargo.estado_pago;
                 const resumen =
-                  (anual ? `${TEXTO_ANUAL[cargo.estado_pago]}, cubre ${mes}` : `${mes}: ${ETIQUETA[cargo.estado_pago]}`) +
+                  (t.tipo === 'anual' ? `${t.texto}, ${mes}` : `${mes}: ${ETIQUETA[cargo.estado_pago]}`) +
                   `, cargo ${formatoCifra(cargo.monto_esperado_centavos)}` +
                   (cargo.pagado_centavos > 0 ? `, pagado ${formatoCifra(cargo.pagado_centavos)}` : '') +
                   (cargo.condonado_centavos > 0 ? `, exento ${formatoCifra(cargo.condonado_centavos)}` : '');
                 return (
                   <td
-                    class:list={['celda', CLASE[cargo.estado_pago], anual && 'celda--anual']}
+                    class:list={['celda', CLASE[estado], anual && 'celda--anual']}
                     colspan={abarca > 1 ? abarca : undefined}
                   >
                     <button
@@ -219,18 +227,18 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                       popovertarget={idMes}
                       aria-label={resumen}
                     >
-                      {anual && abarca >= 3 ? (
+                      {t.tipo === 'anual' && abarca >= 3 ? (
                         <span aria-hidden="true" class="celda__anual">
-                          {SIMBOLO[cargo.estado_pago]} {TEXTO_ANUAL[cargo.estado_pago]}
+                          {SIMBOLO[estado]} {t.texto}
                         </span>
                       ) : (
-                        <span aria-hidden="true">{SIMBOLO[cargo.estado_pago]}</span>
+                        <span aria-hidden="true">{SIMBOLO[estado]}</span>
                       )}
                     </button>
                     {primerTramo && (
                       <div id={idMes} popover="auto" class="globo">
                         <p class="globo__titulo">
-                          {e.nombre_completo} · {anual ? `anualidad, cubre ${mes}` : mes}
+                          {e.nombre_completo} · {anual ? `anualidad, cubre ${cubre}` : mes}
                         </p>
                         <dl class="globo__datos">
                           <dt>Cargo</dt>

@@ -9,6 +9,7 @@
 import { consulta } from '../db';
 import { adeudosDelAnio, estadosDeCuenta, NOMBRE_MODALIDAD, planesVigentes, type AdeudoMes, type EstadoCuenta, type PlanConHistoria } from './capitas';
 import { cortesDelAnio, type CorteCalculado } from './cortes';
+import { obtenerEjercicio } from './ejercicios';
 import { listarEgresos, NOMBRE_ESTADO_EGRESO, type EgresoFila } from './egresos';
 import { estadoGeneral, filasCSV as filasCSVGeneral, type EstadoGeneral } from './estado-general';
 import { saldoDeCaja } from './movimientos';
@@ -124,6 +125,8 @@ export interface EstadoDetallado {
   general: EstadoGeneral;
   /** Los mismos datos que la matriz de /capitas. */
   matriz: { adeudos: AdeudoMes[]; estados: EstadoCuenta[]; planes: PlanConHistoria[] };
+  /** Tarifa de la anualidad de dos pagos: la matriz la parte en sus dos mitades. */
+  montoDosPagos: number | undefined;
   resumen: {
     apertura: number;
     ingresosCapturados: number;
@@ -248,7 +251,7 @@ function porConceptoNeto(
 }
 
 export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
-  const [general, caja, cortes, libro, ciclo, traspasos, adeudos, estados, planes] = await Promise.all([
+  const [general, caja, cortes, libro, ciclo, traspasos, adeudos, estados, planes, ejercicio] = await Promise.all([
     estadoGeneral(anio),
     saldoDeCaja(anio),
     cortesDelAnio(anio),
@@ -258,6 +261,7 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
     adeudosDelAnio(anio),
     estadosDeCuenta(anio),
     planesVigentes(anio),
+    obtenerEjercicio(anio),
   ]);
 
   /* Los meses se nombran aquí, no en SQL: así no dependen del idioma de la base. */
@@ -354,6 +358,7 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
   return {
     general,
     matriz: { adeudos, estados, planes },
+    montoDosPagos: ejercicio?.capita_promocion_dos_centavos,
     resumen: {
       apertura: caja.apertura,
       ingresosCapturados,
@@ -538,7 +543,7 @@ export function filasCSVDetallado(d: EstadoDetallado): {
       e.estatus === 'baja' ? 'De baja. El monto es lo vencido' : 'El monto es lo vencido',
       pesos(e.vencido_centavos),
       null, null, null, null, null,
-      ...textoDeMeses(fila),
+      ...textoDeMeses(fila, d.montoDosPagos),
     ]);
   }
 
