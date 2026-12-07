@@ -3,20 +3,25 @@
  * Informe anual del tesorero: el ejercicio de enero a diciembre, para leerlo en
  * tenida y archivarlo. Abre con un texto en palabras y sigue con las cifras del
  * año: mes por mes, por clasificación, cápitas, Gran Tesorería, aportaciones en
- * especie y lo que queda pendiente. No nombra a quienes deben.
+ * especie y lo que queda pendiente. No nombra a quienes deben: la relación con
+ * nombres es un anexo aparte (el Estado general) para el V∴M∴ y la comisión.
  *
  * Lo usan la página del panel y la hoja para imprimir, como EstadoGeneral.
  */
-import { resumenCapitas } from '@lib/datos/capitas';
+import { agruparPorGrado } from '@lib/capitas-matriz';
+import { bajasConAdeudo, estadosDeCuenta, resumenCapitas } from '@lib/datos/capitas';
 import { NOMBRE_CLASIFICACION, controlBolsas, cortesDelAnio, vistaBolsas } from '@lib/datos/cortes';
 import { cuotasPorCobrar } from '@lib/datos/cuotas';
-import { pendientesDeComprobar } from '@lib/datos/egresos';
+import { listarEgresos, pendientesDeComprobar } from '@lib/datos/egresos';
 import { obligacionesConSaldo } from '@lib/datos/estado-general';
 import { estadoAplomo, listarPagosGT } from '@lib/datos/gt';
 import {
   agruparPorClasificacion,
   conceptosDelAnio,
+  esBorrador,
+  esReclasificacion,
   especieDelAnio,
+  mensajeDelInformeAnual,
   parrafosAnuales,
 } from '@lib/datos/informe-anual';
 import { resumenDelPeriodo } from '@lib/datos/tablero';
@@ -36,8 +41,22 @@ const bloque = impresion ? 'bloque-impreso' : 'tarjeta';
 const tabla = impresion ? undefined : 'tabla';
 const envoltura = impresion ? undefined : 'tabla-envoltura';
 
-const [cortes, control, conceptos, capitas, aplomo, pagosGT, especie, porComprobar, cuotas, obligaciones] =
-  await Promise.all([
+const [
+  cortes,
+  control,
+  conceptos,
+  capitas,
+  aplomo,
+  pagosGT,
+  especie,
+  porComprobar,
+  cuotas,
+  obligaciones,
+  estados,
+  bajas,
+  egresosAbiertos,
+  mensaje,
+] = await Promise.all([
     cortesDelAnio(anio),
     controlBolsas(anio),
     conceptosDelAnio(anio),
@@ -48,12 +67,33 @@ const [cortes, control, conceptos, capitas, aplomo, pagosGT, especie, porComprob
     pendientesDeComprobar(),
     cuotasPorCobrar(),
     obligacionesConSaldo(),
+    estadosDeCuenta(anio),
+    bajasConAdeudo(anio),
+    listarEgresos({ anio }),
+    mensajeDelInformeAnual(anio),
   ]);
 
 const hoy = periodoActual();
 const resumen = resumenDelPeriodo(cortes, null, hoy);
 const cerrados = cortes.filter((c) => c.estado_corte === 'cerrado').length;
 const enCurso = cortes.some((c) => c.periodo.slice(0, 7) >= hoy);
+const borrador = esBorrador(cortes, hoy);
+const fechaCorte = hoyISO();
+
+/* Cápitas de los activos; los de baja se cuentan aparte, sin nombres. */
+const activos = estados.filter((e) => e.estatus === 'activo');
+const porGrado = agruparPorGrado(activos).map((g) => ({
+  titulo: g.titulo,
+  alCorriente: g.alCorriente,
+  total: g.estados.length,
+}));
+const deBaja = bajas.filter((b) => b.adeudo_centavos > 0);
+const adeudoBajas = deBaja.reduce((s, b) => s + b.adeudo_centavos, 0);
+const conAdeudo = activos.filter((e) => e.vencido_centavos > 0);
+const vencidoActivos = conAdeudo.reduce((s, e) => s + e.vencido_centavos, 0);
+
+/* Egresos ya registrados o autorizados que todavía no salen: compromisos conocidos. */
+const porPagar = egresosAbiertos.filter((e) => e.estado === 'registrado' || e.estado === 'autorizado');
 
 /* El último mes que ya empezó es el que da el saldo final y las bolsas. */
 const ultimo = cortes.filter((c) => c.periodo.slice(0, 7) <= hoy).at(-1);
@@ -62,40 +102,56 @@ const bolsas =
     ? { banco: ultimo.banco_final_centavos, efectivo: ultimo.efectivo_final_centavos }
     : null;
 
-const mejor = cortes.reduce<(typeof cortes)[number] | null>(
-  (m, c) => (!m || c.total_ingresos_centavos > m.total_ingresos_centavos ? c : m),
-  null,
-);
 const pagadoGT = pagosGT.reduce((s, p) => s + p.monto_centavos, 0);
+
+/* Lo reclasificado no es dinero nuevo ni dinero que sale: se resta de los dos lados. */
+const reclasificaciones = conceptos.filter(esReclasificacion);
+const reclasificado = reclasificaciones.reduce((s, c) => s + c.monto_centavos, 0);
+const ingresosReales = resumen.ingresos - reclasificado;
+const egresosReales = resumen.egresos - reclasificado;
 
 const parrafos = parrafosAnuales({
   anio,
   cerrados,
   enCurso,
+  borrador,
+  fechaCorte,
   saldoInicial: cortes[0]?.saldo_inicial_centavos ?? 0,
-  ingresos: resumen.ingresos,
-  egresos: resumen.egresos,
+  ingresos: ingresosReales,
+  egresos: egresosReales,
   saldoFinal: resumen.saldoFinal,
   bolsas,
-  mejorMes: mejor ? { periodo: mejor.periodo.slice(0, 7), ingresos: mejor.total_ingresos_centavos } : null,
   pagadoGT,
   capitas: {
     esperado: capitas?.esperado ?? 0,
     pagado: capitas?.pagado ?? 0,
-    alCorriente: capitas?.al_corriente ?? 0,
-    conAdeudo: capitas?.con_adeudo ?? 0,
-    vencido: capitas?.vencido ?? 0,
+    alCorriente: activos.length - conAdeudo.length,
+    conAdeudo: conAdeudo.length,
+    vencido: vencidoActivos,
   },
+  porGrado,
+  bajas: { hermanos: deBaja.length, adeudo: adeudoBajas },
   aplomo,
 });
 
 const gruposIngreso = agruparPorClasificacion(conceptos, 'ingreso');
-const gruposEgreso = agruparPorClasificacion(conceptos, 'egreso');
+const gruposEgreso = agruparPorClasificacion(
+  conceptos.filter((c) => !esReclasificacion(c)),
+  'egreso',
+);
 
 const pendientes = [
   {
-    texto: `Cápitas vencidas de ${capitas?.con_adeudo ?? 0} ${(capitas?.con_adeudo ?? 0) === 1 ? 'hermano' : 'hermanos'}`,
-    monto: capitas?.vencido ?? 0,
+    texto: `Cápitas vencidas de ${conAdeudo.length} ${conAdeudo.length === 1 ? 'hermano activo' : 'hermanos activos'}`,
+    monto: vencidoActivos,
+  },
+  {
+    texto: `Cápitas que deben ${deBaja.length} ${deBaja.length === 1 ? 'hermano dado de baja' : 'hermanos dados de baja'}`,
+    monto: adeudoBajas,
+  },
+  {
+    texto: `${porPagar.length} ${porPagar.length === 1 ? 'egreso autorizado' : 'egresos autorizados'} por pagar`,
+    monto: porPagar.reduce((s, e) => s + (e.monto_autorizado_centavos ?? e.monto_solicitado_centavos), 0),
   },
   {
     texto: `${obligaciones.length} ${obligaciones.length === 1 ? 'obligación' : 'obligaciones'} con la Gran Tesorería por pagar`,
@@ -116,15 +172,24 @@ const pendientes = [
   {parrafos.map((p) => <p>{p}</p>)}
 </div>
 
+{
+  mensaje && (
+    <div class={bloque}>
+      <h2>Mensaje del tesorero</h2>
+      <p style="white-space: pre-line;">{mensaje.mensaje}</p>
+    </div>
+  )
+}
+
 <div class={bloque}>
   <h2>El año en cifras</h2>
   <div class={envoltura}>
   <table class={tabla}>
     <tbody>
       <tr><th scope="row">Saldo al inicio del ejercicio</th><td class="num">{formatoMXN(cortes[0]?.saldo_inicial_centavos ?? 0)}</td></tr>
-      <tr><th scope="row">Ingresos del año</th><td class="num">{formatoMXN(resumen.ingresos)}</td></tr>
-      <tr><th scope="row">Egresos del año</th><td class="num">{formatoMXN(resumen.egresos)}</td></tr>
-      <tr><th scope="row">Resultado</th><td class="num">{formatoMXN(resumen.resultado)}</td></tr>
+      <tr><th scope="row">Ingresos del año</th><td class="num">{formatoMXN(ingresosReales)}</td></tr>
+      <tr><th scope="row">Egresos del año</th><td class="num">{formatoMXN(egresosReales)}</td></tr>
+      <tr><th scope="row">Resultado</th><td class="num">{formatoMXN(ingresosReales - egresosReales)}</td></tr>
       <tr class="saldo-final">
         <th scope="row"><strong>{enCurso ? 'Saldo al día de hoy' : 'Saldo al cierre del ejercicio'}</strong></th>
         <td class="num"><strong>{formatoMXN(resumen.saldoFinal)}</strong></td>
@@ -183,13 +248,20 @@ const pendientes = [
     </tfoot>
   </table>
   </div>
+  {reclasificado > 0 && (
+    <p class="apagado letra-media">
+      Los meses incluyen {formatoMXN(reclasificado)} de donativos aplicados a cápitas: entran como
+      cápita y salen como aplicación del donativo, sin que se mueva dinero. Arriba, en el año en
+      cifras, ya están restados de los dos lados.
+    </p>
+  )}
 </div>
 
 {
   ([
-    ['Ingresos por clasificación', gruposIngreso, resumen.ingresos],
-    ['Egresos por clasificación', gruposEgreso, resumen.egresos],
-  ] as const).map(([titulo, grupos, total]) =>
+    ['Ingresos por clasificación', gruposIngreso, resumen.ingresos, reclasificado],
+    ['Egresos por clasificación', gruposEgreso, egresosReales, 0],
+  ] as const).map(([titulo, grupos, total, menos]) =>
     grupos.length > 0 && (
       <div class={bloque}>
         <h2>{titulo}</h2>
@@ -223,9 +295,23 @@ const pendientes = [
             ))}
           </tbody>
           <tfoot>
+            {menos > 0 && (
+              <>
+                <tr>
+                  <td colspan="2">Suma</td>
+                  <td class="num">{formatoCifra(total)}</td>
+                  <td />
+                </tr>
+                <tr>
+                  <td colspan="2">Menos donativos aplicados a cápitas, ya contados como donativo</td>
+                  <td class="num">-{formatoCifra(menos)}</td>
+                  <td />
+                </tr>
+              </>
+            )}
             <tr>
               <td colspan="2">Total</td>
-              <td class="num">{formatoCifra(total)}</td>
+              <td class="num">{formatoCifra(total - menos)}</td>
               <td />
             </tr>
           </tfoot>
@@ -251,9 +337,21 @@ const pendientes = [
         <tr><th scope="row">Por vencer en lo que resta del año</th><td class="num">{formatoMXN(capitas?.por_vencer ?? 0)}</td></tr>
       )}
       <tr>
-        <th scope="row">Hermanos al corriente y con adeudo</th>
-        <td class="num">{capitas?.al_corriente ?? 0} y {capitas?.con_adeudo ?? 0}</td>
+        <th scope="row">Hermanos activos al corriente y con adeudo</th>
+        <td class="num">{activos.length - conAdeudo.length} y {conAdeudo.length}</td>
       </tr>
+      {porGrado.map((g) => (
+        <tr>
+          <th scope="row" class="sangria">{g.titulo} al corriente</th>
+          <td class="num">{g.alCorriente} de {g.total}</td>
+        </tr>
+      ))}
+      {deBaja.length > 0 && (
+        <tr>
+          <th scope="row">Hermanos de baja con adeudo</th>
+          <td class="num">{deBaja.length}, {formatoMXN(adeudoBajas)}</td>
+        </tr>
+      )}
     </tbody>
   </table>
   </div>
@@ -353,5 +451,7 @@ const pendientes = [
 <p class="sello">
   {cerrados === 12
     ? `Cifras de los doce cortes cerrados del ejercicio ${anio}.`
-    : `Borrador al ${formatoFechaLarga(hoyISO())}: ${cerrados} de 12 cortes cerrados.`}
+    : borrador
+      ? `Borrador al ${formatoFechaLarga(fechaCorte)}: ${cerrados} de 12 cortes cerrados.`
+      : `Cifras al ${formatoFechaLarga(fechaCorte)}, con ${cerrados} de 12 cortes cerrados. El ejercicio sigue abierto.`}
 </p>

@@ -2,11 +2,26 @@
 /*
  * Informe anual dentro del panel, para revisarlo antes de imprimirlo. La hoja
  * para imprimir está en /reportes/informe-anual/imprimir.
+ *
+ * Aquí también se escribe el mensaje del tesorero y se llega a los anexos que
+ * se entregan aparte, sin leerse en tenida: el Estado general, con el adeudo de
+ * cada hermano por nombre, y el Estado detallado, con cada ingreso y egreso.
  */
 import LayoutAdmin from '@layouts/LayoutAdmin.astro';
+import Aviso from '@componentes/Aviso.astro';
+import Campo from '@componentes/Campo.astro';
+import Formulario from '@componentes/Formulario.astro';
 import InformeAnual from '@componentes/InformeAnual.astro';
+import ResumenErrores from '@componentes/ResumenErrores.astro';
+import { guardarMensajeInformeAnual } from '@lib/casos/cortes';
+import { emitirNonce } from '@lib/csrf';
 import { cortesDelAnio } from '@lib/datos/cortes';
 import { anioDeUrl, ejercicioVigente, listarEjercicios } from '@lib/datos/ejercicios';
+import { esBorrador, mensajeDelInformeAnual } from '@lib/datos/informe-anual';
+import { ErrorDeNegocio } from '@lib/errores';
+import { esquemaMensajeInformeAnual } from '@lib/esquemas/corte';
+import { formatoFechaLarga, formatoMomento, hoyISO, periodoActual } from '@lib/fechas';
+import { avisoDe, leerFormulario, validar } from '@lib/formulario';
 import { requerirSesion } from '@lib/sesion';
 
 const sesion = requerirSesion(Astro);
@@ -14,7 +29,51 @@ const sesion = requerirSesion(Astro);
 const ejercicios = await listarEjercicios();
 const vigente = await ejercicioVigente();
 const anio = anioDeUrl(Astro.url, ejercicios, vigente.anio);
-const cerrados = (await cortesDelAnio(anio)).filter((c) => c.estado_corte === 'cerrado').length;
+const conAnio = (ruta: string) => `${ruta}?anio=${anio}`;
+
+let errores: Record<string, string> = {};
+let estado = 200;
+let enviado: string | undefined;
+
+if (Astro.request.method === 'POST') {
+  const entrada = await leerFormulario(Astro);
+  if (!entrada.ok) {
+    errores = entrada.errores;
+    estado = entrada.estado;
+  } else {
+    enviado = entrada.valores.mensaje;
+    try {
+      const r = await validar(entrada, {
+        esquema: esquemaMensajeInformeAnual,
+        proposito: 'informe_anual_mensaje',
+        sesion,
+      });
+      if (!r.ok) {
+        errores = r.errores;
+        estado = r.estado;
+      } else {
+        await guardarMensajeInformeAnual(
+          { sesion, nonce: r.nonce, idPeticion: Astro.locals.idPeticion },
+          anio,
+          r.datos.mensaje,
+        );
+        return Astro.redirect(`${conAnio('/reportes/informe-anual')}&ok=mensaje_anual#mensaje`, 303);
+      }
+    } catch (error) {
+      if (!(error instanceof ErrorDeNegocio)) throw error;
+      errores = { [error.campo ?? '_general']: error.message };
+      estado = 422;
+    }
+  }
+}
+
+const [cortes, mensaje] = await Promise.all([cortesDelAnio(anio), mensajeDelInformeAnual(anio)]);
+const cerrados = cortes.filter((c) => c.estado_corte === 'cerrado').length;
+const borrador = esBorrador(cortes, periodoActual());
+const nonceMensaje = await emitirNonce(sesion.idHash, 'informe_anual_mensaje');
+const aviso = avisoDe(Astro.url.searchParams.get('ok'));
+
+Astro.response.status = estado;
 ---
 
 <LayoutAdmin titulo={`Informe anual ${anio}`} sesion={sesion}>
@@ -30,19 +89,70 @@ const cerrados = (await cortesDelAnio(anio)).filter((c) => c.estado_corte === 'c
       <p class="apagado sin-margen">
         {cerrados === 12 ? (
           <span class="insignia insignia--ok">Ejercicio cerrado</span>
-        ) : (
+        ) : borrador ? (
           <span class="insignia insignia--pendiente">Borrador, faltan cortes por cerrar</span>
+        ) : (
+          <span class="insignia insignia--neutro">Cifras al {formatoFechaLarga(hoyISO())}</span>
         )}
       </p>
     </div>
     <div class="fila">
-      <a class="btn btn--primary" href={`/reportes/informe-anual/imprimir?anio=${anio}`}>
+      <a class="btn btn--primary" href={conAnio('/reportes/informe-anual/imprimir')}>
         Versión para imprimir
       </a>
     </div>
   </div>
 
+  <Aviso texto={aviso} />
+
   <div class="pila arriba-l">
+    <section class="tarjeta" id="mensaje">
+      <h2>Mensaje del tesorero</h2>
+      <p class="apagado letra-media">
+        Va debajo del texto que arma el sistema, en pantalla y en la hoja impresa. Es para
+        lo que las cifras no cuentan: cómo se recibió la tesorería, quién llevó el cargo,
+        un agradecimiento o un llamado a ponerse al corriente.
+      </p>
+      <ResumenErrores errores={errores} />
+      <div class="formulario--medio">
+        <Formulario csrf={sesion.csrfToken} nonce={nonceMensaje}>
+          <Campo
+            nombre="mensaje"
+            etiqueta="Mensaje"
+            valor={enviado ?? mensaje?.mensaje ?? ''}
+            error={errores.mensaje}
+            ayuda={
+              mensaje
+                ? `Guardado por ${mensaje.actualizado_nombre ?? 'la tesorería'} el ${formatoMomento(mensaje.actualizado_en)}; déjalo vacío para quitarlo.`
+                : 'Opcional. Separa los párrafos con una línea en blanco.'
+            }
+            largo
+            filas={8}
+          />
+          <div class="formulario__acciones">
+            <button class="btn btn--primary" type="submit">Guardar mensaje</button>
+          </div>
+        </Formulario>
+      </div>
+    </section>
+
+    <section class="tarjeta">
+      <h2>Anexos para el V∴M∴ y la comisión revisora</h2>
+      <p class="apagado letra-media">
+        No se leen en tenida. Se entregan aparte para que se revisen las cuentas.
+      </p>
+      <ul>
+        <li>
+          <a href={conAnio('/reportes/estado-general/imprimir')}>Estado general</a>: el
+          adeudo de cada hermano, por nombre, con la caja y los pendientes.
+        </li>
+        <li>
+          <a href={conAnio('/reportes/estado-general/detallado/imprimir')}>Estado detallado</a>:
+          cada ingreso y cada egreso del año.
+        </li>
+      </ul>
+    </section>
+
     <InformeAnual anio={anio} />
   </div>
 </LayoutAdmin>

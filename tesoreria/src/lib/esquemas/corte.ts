@@ -31,6 +31,10 @@ export const esquemaMensajeInforme = z.object({
   mensaje: notas(4000),
 });
 
+export const esquemaMensajeInformeAnual = z.object({
+  mensaje: notas(6000),
+});
+
 /** Arqueo inicial: lo que de verdad hay en banco y en efectivo al arrancar. */
 export const esquemaArqueo = z.object({
   fecha: fechaISO('La fecha del arqueo'),

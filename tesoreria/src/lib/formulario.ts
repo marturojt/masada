@@ -240,6 +240,7 @@ const AVISOS: Record<string, string> = {
   corte: 'Corte cerrado. Ya no admite capturas.',
   reabierto: 'Corte reabierto. Queda registrado el motivo.',
   mensaje: 'Mensaje del informe guardado.',
+  mensaje_anual: 'Mensaje del informe anual guardado.',
   arqueo: 'Arqueo inicial registrado: banco y efectivo quedan como se contaron.',
   ejercicio: 'Ejercicio actualizado.',
   contrasena: 'Contraseña actualizada.',

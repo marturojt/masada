@@ -4,6 +4,8 @@ import LayoutImpresion from '@layouts/LayoutImpresion.astro';
 import InformeAnual from '@componentes/InformeAnual.astro';
 import { cortesDelAnio } from '@lib/datos/cortes';
 import { anioDeUrl, ejercicioVigente, listarEjercicios } from '@lib/datos/ejercicios';
+import { esBorrador } from '@lib/datos/informe-anual';
+import { periodoActual } from '@lib/fechas';
 import { requerirSesion } from '@lib/sesion';
 
 const sesion = requerirSesion(Astro);
@@ -12,13 +14,14 @@ void sesion;
 const ejercicios = await listarEjercicios();
 const vigente = await ejercicioVigente();
 const anio = anioDeUrl(Astro.url, ejercicios, vigente.anio);
-const cerrados = (await cortesDelAnio(anio)).filter((c) => c.estado_corte === 'cerrado').length;
+/* Con diciembre abierto no es borrador: es un informe con fecha de corte. */
+const borrador = esBorrador(await cortesDelAnio(anio), periodoActual());
 ---
 
 <LayoutImpresion
   titulo={`Informe anual de tesorería ${anio}`}
   periodo={`Informe anual de tesorería, ejercicio ${anio}`}
-  borrador={cerrados < 12}
+  borrador={borrador}
   volverA={`/reportes/informe-anual?anio=${anio}`}
 >
   <InformeAnual anio={anio} impresion />
