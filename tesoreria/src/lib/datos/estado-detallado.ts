@@ -14,7 +14,7 @@ import { estadoGeneral, filasCSV as filasCSVGeneral, type EstadoGeneral } from '
 import { saldoDeCaja } from './movimientos';
 import { listarTraspasos, type TraspasoFila } from './traspasos';
 import { MESES_CORTOS, nombrePeriodo } from '../fechas';
-import { matrizPorHermano, SIN_CARGO, TEXTO_MES } from '../capitas-matriz';
+import { matrizPorHermano, textoDeMeses } from '../capitas-matriz';
 import { cuenta } from '../texto';
 import { formatoMXN } from '../dinero';
 import { NOMBRE_BOLSA, type Bolsa } from '../tipos';
@@ -171,7 +171,9 @@ const libroDelEjercicio = (anio: number): Promise<MovimientoDetalle[]> =>
             coalesce(r.folio, e.folio) as folio, m.egreso_id, e.beneficiario,
             m.archivo_id is not null as tiene_comprobante,
             u.nombre as capturado_por,
-            (select array_agg(distinct to_char(cc.periodo, 'YYYY-MM'))
+            (select array_agg(distinct case when cc.clase = 'promocion'
+                                            then 'anual-' || cc.ejercicio_anio
+                                            else to_char(cc.periodo, 'YYYY-MM') end)
                from capita_aplicacion ca
                join capita_cargo cc on cc.id = ca.capita_cargo_id
               where ca.movimiento_id = m.id) as meses,
@@ -261,7 +263,14 @@ export async function estadoDetallado(anio: number): Promise<EstadoDetallado> {
   /* Los meses se nombran aquí, no en SQL: así no dependen del idioma de la base. */
   for (const m of libro) {
     const crudos = m.meses as unknown as string[] | null;
-    m.meses = crudos && crudos.length > 0 ? [...crudos].sort().map(nombrePeriodo).join(', ') : null;
+    /* La anualidad cubre el año, no el mes en que quedó asentado su cargo. */
+    m.meses =
+      crudos && crudos.length > 0
+        ? [...crudos]
+            .sort()
+            .map((p) => (p.startsWith('anual-') ? `la anualidad ${p.slice(6)}` : nombrePeriodo(p)))
+            .join(', ')
+        : null;
   }
 
   const porId = new Map(libro.map((m) => [m.id, m]));
@@ -529,10 +538,7 @@ export function filasCSVDetallado(d: EstadoDetallado): {
       e.estatus === 'baja' ? 'De baja. El monto es lo vencido' : 'El monto es lo vencido',
       pesos(e.vencido_centavos),
       null, null, null, null, null,
-      ...Array.from({ length: 12 }, (_, i) => {
-        const cargo = fila?.get(i + 1);
-        return cargo ? TEXTO_MES[cargo.estado_pago] ?? cargo.estado_pago : SIN_CARGO;
-      }),
+      ...textoDeMeses(fila),
     ]);
   }
 

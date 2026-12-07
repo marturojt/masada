@@ -5,7 +5,14 @@
  * repite en cada hoja y ningún renglón se parte entre dos páginas.
  */
 import type { AdeudoMes, EstadoCuenta } from '@lib/datos/capitas';
-import { LEYENDA_MATRIZ, matrizPorHermano, SIMBOLO_MES, TEXTO_MES } from '@lib/capitas-matriz';
+import {
+  LEYENDA_MATRIZ,
+  matrizPorHermano,
+  SIMBOLO_MES,
+  TEXTO_ANUAL,
+  TEXTO_MES,
+  tramosDeFila,
+} from '@lib/capitas-matriz';
 import { MESES_CORTOS } from '@lib/fechas';
 
 interface Props {
@@ -16,6 +23,7 @@ interface Props {
 
 const { adeudos, estados } = Astro.props;
 const porHermano = matrizPorHermano(adeudos);
+const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
 const meses = Array.from({ length: 12 }, (_, i) => i + 1);
 ---
 
@@ -37,14 +45,27 @@ const meses = Array.from({ length: 12 }, (_, i) => i + 1);
               {e.modalidad === 'promocion' && <span class="matriz-impresa__marca"> (promoción)</span>}
               {e.estatus === 'baja' && <span class="matriz-impresa__marca"> (baja)</span>}
             </th>
-            {meses.map((m) => {
-              const cargo = fila?.get(m);
-              return cargo ? (
-                <td class="matriz-impresa__mes" title={TEXTO_MES[cargo.estado_pago]}>
-                  {SIMBOLO_MES[cargo.estado_pago]}
+            {tramosDeFila(fila ?? SIN_CARGOS).map((t) => {
+              if (t.tipo === 'mes') {
+                return t.cargo ? (
+                  <td class="matriz-impresa__mes" title={TEXTO_MES[t.cargo.estado_pago]}>
+                    {SIMBOLO_MES[t.cargo.estado_pago]}
+                  </td>
+                ) : (
+                  <td class="matriz-impresa__mes">–</td>
+                );
+              }
+              /* La anualidad abarca los meses que cubre, con su estado en palabras. */
+              const abarca = t.hasta - t.desde + 1;
+              return (
+                <td
+                  class="matriz-impresa__mes matriz-impresa__anual"
+                  colspan={abarca > 1 ? abarca : undefined}
+                  title={TEXTO_ANUAL[t.cargo.estado_pago]}
+                >
+                  {SIMBOLO_MES[t.cargo.estado_pago]}
+                  {abarca >= 3 && <> {TEXTO_ANUAL[t.cargo.estado_pago]}</>}
                 </td>
-              ) : (
-                <td class="matriz-impresa__mes">–</td>
               );
             })}
           </tr>

@@ -5,7 +5,7 @@
  */
 import type { AdeudoMes, EstadoCuenta } from '@lib/datos/capitas';
 import { formatoCifra } from '@lib/dinero';
-import { MESES_CORTOS, nombrePeriodo } from '@lib/fechas';
+import { MESES, MESES_CORTOS, nombrePeriodo } from '@lib/fechas';
 
 import { historiaDelPlan, type PlanConHistoria } from '@lib/capitas-historia';
 import {
@@ -13,7 +13,9 @@ import {
   LEYENDA_MATRIZ,
   matrizPorHermano,
   SIMBOLO_MES,
+  TEXTO_ANUAL,
   TEXTO_MES,
+  tramosDeFila,
 } from '@lib/capitas-matriz';
 import { formatoMXN } from '@lib/dinero';
 
@@ -177,9 +179,8 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                   </>
                 )}
               </th>
-              {meses.map((m) => {
-                const cargo = fila.get(m);
-                if (!cargo) {
+              {tramosDeFila(fila).map((t, i) => {
+                if (t.tipo === 'mes' && !t.cargo) {
                   return (
                     <td class="celda celda--vacio">
                       <span aria-hidden="true">–</span>
@@ -187,46 +188,70 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
                     </td>
                   );
                 }
-                const mes = nombrePeriodo(cargo.periodo.slice(0, 7));
-                const idMes = `${prefijo}-mes-${e.hermano_id}-${m}`;
+                const cargo = t.cargo!;
+                const anual = t.tipo === 'anual';
+                const m = t.tipo === 'mes' ? t.mes : t.desde;
+                const abarca = anual ? t.hasta - t.desde + 1 : 1;
+                const mes = anual
+                  ? abarca === 1
+                    ? MESES[t.desde - 1]
+                    : `${MESES[t.desde - 1]} a ${MESES[t.hasta - 1]}`
+                  : nombrePeriodo(cargo.periodo.slice(0, 7));
+                /* Si la anualidad quedó en dos tramos, los dos abren el mismo globo. */
+                const idMes = anual
+                  ? `${prefijo}-anual-${e.hermano_id}`
+                  : `${prefijo}-mes-${e.hermano_id}-${m}`;
+                const primerTramo =
+                  !anual || tramosDeFila(fila).findIndex((x) => x.tipo === 'anual') === i;
                 const resumen =
-                  `${mes}: ${ETIQUETA[cargo.estado_pago]}, cargo ${formatoCifra(cargo.monto_esperado_centavos)}` +
+                  (anual ? `${TEXTO_ANUAL[cargo.estado_pago]}, cubre ${mes}` : `${mes}: ${ETIQUETA[cargo.estado_pago]}`) +
+                  `, cargo ${formatoCifra(cargo.monto_esperado_centavos)}` +
                   (cargo.pagado_centavos > 0 ? `, pagado ${formatoCifra(cargo.pagado_centavos)}` : '') +
                   (cargo.condonado_centavos > 0 ? `, exento ${formatoCifra(cargo.condonado_centavos)}` : '');
                 return (
-                  <td class:list={['celda', CLASE[cargo.estado_pago]]}>
+                  <td
+                    class:list={['celda', CLASE[cargo.estado_pago], anual && 'celda--anual']}
+                    colspan={abarca > 1 ? abarca : undefined}
+                  >
                     <button
                       type="button"
                       class="celda__boton"
                       popovertarget={idMes}
                       aria-label={resumen}
                     >
-                      <span aria-hidden="true">{SIMBOLO[cargo.estado_pago]}</span>
-                    </button>
-                    <div id={idMes} popover="auto" class="globo">
-                      <p class="globo__titulo">
-                        {e.nombre_completo} · {mes}
-                        {cargo.clase === 'promocion' && ', anualidad'}
-                      </p>
-                      <dl class="globo__datos">
-                        <dt>Cargo</dt>
-                        <dd>{formatoCifra(cargo.monto_esperado_centavos)}</dd>
-                        <dt>Pagado</dt>
-                        <dd>{formatoCifra(cargo.pagado_centavos)}</dd>
-                        {cargo.condonado_centavos > 0 && (
-                          <>
-                            <dt>Exento</dt>
-                            <dd>{formatoCifra(cargo.condonado_centavos)}</dd>
-                          </>
-                        )}
-                      </dl>
-                      <p class="globo__pie">
-                        <span class:list={['insignia', INSIGNIA[cargo.estado_pago]]}>
-                          {ESTADO[cargo.estado_pago]}
+                      {anual && abarca >= 3 ? (
+                        <span aria-hidden="true" class="celda__anual">
+                          {SIMBOLO[cargo.estado_pago]} {TEXTO_ANUAL[cargo.estado_pago]}
                         </span>
-                        <a href={`/capitas/hermano/${e.hermano_id}`}>Ver ficha</a>
-                      </p>
-                    </div>
+                      ) : (
+                        <span aria-hidden="true">{SIMBOLO[cargo.estado_pago]}</span>
+                      )}
+                    </button>
+                    {primerTramo && (
+                      <div id={idMes} popover="auto" class="globo">
+                        <p class="globo__titulo">
+                          {e.nombre_completo} · {anual ? `anualidad, cubre ${mes}` : mes}
+                        </p>
+                        <dl class="globo__datos">
+                          <dt>Cargo</dt>
+                          <dd>{formatoCifra(cargo.monto_esperado_centavos)}</dd>
+                          <dt>Pagado</dt>
+                          <dd>{formatoCifra(cargo.pagado_centavos)}</dd>
+                          {cargo.condonado_centavos > 0 && (
+                            <>
+                              <dt>Exento</dt>
+                              <dd>{formatoCifra(cargo.condonado_centavos)}</dd>
+                            </>
+                          )}
+                        </dl>
+                        <p class="globo__pie">
+                          <span class:list={['insignia', INSIGNIA[cargo.estado_pago]]}>
+                            {ESTADO[cargo.estado_pago]}
+                          </span>
+                          <a href={`/capitas/hermano/${e.hermano_id}`}>Ver ficha</a>
+                        </p>
+                      </div>
+                    )}
                   </td>
                 );
               })}
@@ -272,6 +297,21 @@ const SIN_CARGOS: Map<number, AdeudoMes> = new Map();
   .celda__boton:focus-visible {
     outline: 2px solid var(--gold);
     outline-offset: -2px;
+  }
+
+  /* La anualidad abarca los meses que cubre: una sola franja, no un mes suelto. */
+  .celda--anual {
+    background: var(--relleno-tenue);
+    border-radius: var(--radius-sm);
+  }
+
+  .celda--anual .celda__boton {
+    width: 100%;
+  }
+
+  .celda__anual {
+    font-size: 0.8rem;
+    white-space: nowrap;
   }
 
   .celda--cubierto {

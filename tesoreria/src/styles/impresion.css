@@ -357,6 +357,13 @@
     width: 2.1rem;
   }
 
+  /* La anualidad: una franja con su estado en palabras, no un mes suelto. */
+  .hoja .matriz-impresa__anual {
+    background: #eeeeee;
+    font-size: 7.5pt;
+    white-space: nowrap;
+  }
+
   .hoja .matriz-impresa__marca {
     color: #5a5040;
     font-size: 7pt;

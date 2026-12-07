@@ -280,7 +280,10 @@ export const reciboDe = (movimientoId: number): Promise<Recibo | null> =>
             c.nombre as concepto_nombre, c.tipo_especial,
             h.nombre_completo as hermano_nombre, m.archivo_id,
             u.nombre as capturado_por,
-            (select string_agg(to_char(cc.periodo, 'TMMonth YYYY'), ', ' order by cc.periodo)
+            (select string_agg(case when cc.clase = 'promocion'
+                                    then 'la anualidad ' || cc.ejercicio_anio
+                                    else to_char(cc.periodo, 'TMMonth YYYY') end,
+                               ', ' order by cc.periodo)
                from capita_aplicacion ca
                join capita_cargo cc on cc.id = ca.capita_cargo_id
               where ca.movimiento_id = m.id) as meses
