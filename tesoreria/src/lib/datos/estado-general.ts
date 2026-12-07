@@ -133,7 +133,12 @@ export async function estadoGeneral(anio: number): Promise<EstadoGeneral> {
     modalidad: e.modalidad ? NOMBRE_MODALIDAD[e.modalidad] : 'Sin modalidad',
     situacion: e.vencido_centavos > 0 ? textoSituacion(e.modalidad, e.meses_vencidos) : 'Al corriente',
     al_corriente: e.vencido_centavos === 0,
-    esperado_centavos: e.esperado_centavos,
+    /*
+     * Lo que le toca pagar: lo esperado menos lo exento. Sin restarlo, a quien
+     * pasó de promoción a mensual se le ve esperada la promoción completa
+     * aunque la mitad no pagada se haya saldado al cambiar de modalidad.
+     */
+    esperado_centavos: e.esperado_centavos - e.condonado_centavos,
     pagado_centavos: e.pagado_centavos,
     vencido_centavos: e.vencido_centavos,
     por_vencer_centavos: e.por_vencer_centavos,
@@ -159,7 +164,8 @@ export async function estadoGeneral(anio: number): Promise<EstadoGeneral> {
       conBolsas: bolsasAlDia(control),
     },
     capitas: {
-      esperado: resumen?.esperado ?? 0,
+      /* Sin lo exento: esperado = cobrado + vencido + por vencer. */
+      esperado: (resumen?.esperado ?? 0) - (resumen?.condonado ?? 0),
       pagado: resumen?.pagado ?? 0,
       condonado: resumen?.condonado ?? 0,
       vencido: resumen?.vencido ?? 0,
@@ -205,9 +211,9 @@ export function filasCSV(e: EstadoGeneral): { encabezados: string[]; filas: (str
     fila('Caja', 'En efectivo', null, null, e.caja.efectivo);
   }
 
-  fila('Cápitas', 'Esperado del ejercicio', null, null, e.capitas.esperado);
+  fila('Cápitas', 'A cobrar en el ejercicio', null, 'Sin lo exento', e.capitas.esperado);
   fila('Cápitas', 'Cobrado', null, null, e.capitas.pagado);
-  if (e.capitas.condonado > 0) fila('Cápitas', 'Exento', null, null, e.capitas.condonado);
+  if (e.capitas.condonado > 0) fila('Cápitas', 'Exento', null, 'No se cobra; no está sumado arriba', e.capitas.condonado);
   fila('Cápitas', 'Vencido', null, `${e.capitas.adeudos.length} ${e.capitas.adeudos.length === 1 ? 'hermano' : 'hermanos'} con adeudo`, e.capitas.vencido);
   fila('Cápitas', 'Por vencer en el año', null, null, e.capitas.porVencer);
   for (const h of e.capitas.hermanos) {

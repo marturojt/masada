@@ -64,13 +64,13 @@ const totalEgresos =
   <div class={envoltura}>
   <table class={tabla}>
     <tbody>
-      <tr><th scope="row">Esperado del ejercicio</th><td class="num">{formatoMXN(e.capitas.esperado)}</td></tr>
+      <tr><th scope="row">A cobrar en el ejercicio</th><td class="num">{formatoMXN(e.capitas.esperado)}</td></tr>
       <tr><th scope="row">Cobrado</th><td class="num">{formatoMXN(e.capitas.pagado)}</td></tr>
-      {e.capitas.condonado > 0 && (
-        <tr><th scope="row">Exento</th><td class="num">{formatoMXN(e.capitas.condonado)}</td></tr>
-      )}
       <tr><th scope="row">Vencido</th><td class="num"><strong>{formatoMXN(e.capitas.vencido)}</strong></td></tr>
       <tr><th scope="row">Por vencer en el año</th><td class="num">{formatoMXN(e.capitas.porVencer)}</td></tr>
+      {e.capitas.condonado > 0 && (
+        <tr><th scope="row">Exento, no se cobra y no está sumado arriba</th><td class="num">{formatoMXN(e.capitas.condonado)}</td></tr>
+      )}
       <tr>
         <th scope="row">Hermanos</th>
         <td class="num">
@@ -95,7 +95,7 @@ const totalEgresos =
               <th scope="col">Hermano</th>
               <th scope="col">Modalidad</th>
               <th scope="col">Situación</th>
-              <th scope="col" class="num">Esperado</th>
+              <th scope="col" class="num">Le toca</th>
               <th scope="col" class="num">Pagado</th>
               <th scope="col" class="num">Vencido</th>
               <th scope="col" class="num">Por vencer</th>

@@ -123,7 +123,7 @@ const parrafos = parrafosAnuales({
   bolsas,
   pagadoGT,
   capitas: {
-    esperado: capitas?.esperado ?? 0,
+    esperado: (capitas?.esperado ?? 0) - (capitas?.condonado ?? 0),
     pagado: capitas?.pagado ?? 0,
     alCorriente: activos.length - conAdeudo.length,
     conAdeudo: conAdeudo.length,
@@ -327,14 +327,14 @@ const pendientes = [
   <div class={envoltura}>
   <table class={tabla}>
     <tbody>
-      <tr><th scope="row">Esperado del ejercicio</th><td class="num">{formatoMXN(capitas?.esperado ?? 0)}</td></tr>
+      <tr><th scope="row">A cobrar en el ejercicio</th><td class="num">{formatoMXN((capitas?.esperado ?? 0) - (capitas?.condonado ?? 0))}</td></tr>
       <tr><th scope="row">Cobrado</th><td class="num">{formatoMXN(capitas?.pagado ?? 0)}</td></tr>
-      {(capitas?.condonado ?? 0) > 0 && (
-        <tr><th scope="row">Exento</th><td class="num">{formatoMXN(capitas?.condonado ?? 0)}</td></tr>
-      )}
       <tr><th scope="row">Vencido</th><td class="num">{formatoMXN(capitas?.vencido ?? 0)}</td></tr>
       {(capitas?.por_vencer ?? 0) > 0 && (
         <tr><th scope="row">Por vencer en lo que resta del año</th><td class="num">{formatoMXN(capitas?.por_vencer ?? 0)}</td></tr>
+      )}
+      {(capitas?.condonado ?? 0) > 0 && (
+        <tr><th scope="row">Exento, no se cobra y no está sumado arriba</th><td class="num">{formatoMXN(capitas?.condonado ?? 0)}</td></tr>
       )}
       <tr>
         <th scope="row">Hermanos activos al corriente y con adeudo</th>
